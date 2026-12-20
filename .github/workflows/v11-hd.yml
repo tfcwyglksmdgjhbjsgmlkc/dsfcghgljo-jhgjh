@@ -1,0 +1,148 @@
+name: v11 full HD render and release
+
+# Makes the v11 short end to end in full HD (1080x1920) and publishes it as a release:
+#   1. prep      - voices, timing and the Blender scene
+#   2. render    - 20 parallel jobs, each a share of the frames, in small Blender batches, then captions
+#   3. handcheck - no arm or hand passes through the bed, the furniture, the door, the TV or another character
+#   4. finish    - glitch check on every frame, voices + sound effects mix (no music), MP4, phone copy, release
+# Runs only when you press "Run workflow" in the Actions tab.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (an existing release with this tag gets its files replaced)
+        default: v11-hd
+      voices:
+        description: fish (uses the committed Fish Audio lines, or makes them with the FISH_AUDIO_API_KEY secret), cartesia or kokoro (free voices)
+        type: choice
+        options: [fish, cartesia, kokoro]
+        default: fish
+      fish_voice:
+        description: Fish Audio voice - its fish.audio link or model ID. The default is the "roblox rant" voice.
+        default: '5355e61fa47849b4bac5a3417837eb58'
+      fps:
+        description: Frames per second (30 is smooth; 24 renders faster)
+        default: '30'
+      samples:
+        description: Render samples per pixel (higher is cleaner and slower)
+        default: '16'
+
+permissions:
+  contents: write
+
+env:
+  V11: v11
+  W: ${{ github.workspace }}/w
+  FPS: ${{ inputs.fps }}
+  BLENDER_LIBS: libxrender1 libxxf86vm1 libxfixes3 libxi6 libxkbcommon0 libsm6 libgl1 libegl1
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Install tools
+        run: |
+          bash $V11/ci/apt.sh ffmpeg $BLENDER_LIBS
+          bash $V11/ci/pip.sh bpy==5.0.1 numpy pillow soundfile
+      - name: Voices
+        env:
+          FISH_AUDIO_API_KEY: ${{ secrets.FISH_AUDIO_API_KEY }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          CARTESIA_API_KEY: ${{ secrets.CARTESIA_API_KEY }}
+          FISH_VOICE: ${{ inputs.fish_voice }}
+        run: bash $V11/ci/voices.sh ${{ inputs.voices }} $W/voices
+      - name: Timing from the voices
+        run: python3 $V11/scripts/timeline.py $W/voices mp3 $W/timeline.json
+      - name: The Blender scene
+        run: |
+          BLEND=$W/scene.blend python3 $V11/scripts/build.py
+          ls -la $W
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prep
+          path: |
+            ${{ github.workspace }}/w/scene.blend
+            ${{ github.workspace }}/w/img/*
+            ${{ github.workspace }}/w/timeline.json
+            ${{ github.workspace }}/w/voices/*.mp3
+
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Install Blender (bpy)
+        run: |
+          bash $V11/ci/apt.sh $BLENDER_LIBS
+          bash $V11/ci/pip.sh bpy==5.0.1 numpy pillow soundfile
+      - uses: actions/download-artifact@v4
+        with: { name: prep, path: '${{ github.workspace }}/w' }
+      - name: Render this chunk's frames and add captions
+        run: bash $V11/ci/render_chunk.sh $W ${{ matrix.chunk }} 20 $FPS 1080 1920 ${{ inputs.samples }} 12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.chunk }}
+          path: |
+            ${{ github.workspace }}/w/post/*.jpg
+            ${{ github.workspace }}/w/post/*.json
+          compression-level: 0
+
+  handcheck:
+    # arms and hands passing through furniture, the door, the TV or the other character, on every frame (no rendering)
+    needs: prep
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Install Blender (bpy)
+        run: |
+          bash $V11/ci/apt.sh $BLENDER_LIBS
+          bash $V11/ci/pip.sh bpy==5.0.1 numpy pillow soundfile
+      - uses: actions/download-artifact@v4
+        with: { name: prep, path: '${{ github.workspace }}/w' }
+      - name: Check every frame for arms passing through things
+        run: python3 $V11/scripts/clipcheck.py -- $W/scene.blend $W/timeline.json $FPS $W/handcheck.json
+
+  finish:
+    needs: [prep, render, handcheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Install tools
+        run: |
+          bash $V11/ci/apt.sh ffmpeg zip
+          bash $V11/ci/pip.sh numpy pillow soundfile
+      - uses: actions/download-artifact@v4
+        with: { name: prep, path: '${{ github.workspace }}/w' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'frames-*', path: '${{ github.workspace }}/w/post', merge-multiple: true }
+      - name: Glitch check, mix (voices + sound effects, no music), MP4 and phone copy
+        env:
+          KID_PITCH: ${{ inputs.voices == 'kokoro' && '1.15' || '1.35' }}
+          MOM_PITCH: ${{ inputs.voices == 'kokoro' && '1.0' || '1.25' }}
+        run: bash $V11/ci/finish.sh $W $FPS $W/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: ${{ github.workspace }}/w/out/*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: bash $V11/ci/release.sh "$TAG" $W/out "${{ inputs.voices }}" "${{ github.run_number }}"

@@ -1,0 +1,16 @@
+{
+ "out_dir": "v11/voices/fish",
+ "lines": [
+  {"id": "T0", "who": "narrator", "text": "When lil bro tries to skip school!", "speed": "fast"},
+  {"id": "M1", "who": "mom", "text": "Why aren't you ready for school?!", "speed": "fast", "red": true},
+  {"id": "K1", "who": "kid", "text": "Ugh... I'm so sick, Mom.", "speed": "normal"},
+  {"id": "M2", "who": "mom", "text": "Hmm. Let me see that.", "speed": "fast"},
+  {"id": "M3", "who": "mom", "text": "Two hundred degrees?!", "speed": "fast", "red": true},
+  {"id": "K2", "who": "kid", "text": "I'm... very sick!", "speed": "fast"},
+  {"id": "M4", "who": "mom", "text": "Okay. No school today.", "speed": "fast"},
+  {"id": "K3", "who": "kid", "text": "Yes!", "speed": "fast"},
+  {"id": "M5", "who": "mom", "text": "And no games. Sick kids sleep.", "speed": "fast"},
+  {"id": "K4", "who": "kid", "text": "Wait, what?!", "speed": "fast", "red": true},
+  {"id": "K5", "who": "kid", "text": "I feel great! Bye!", "speed": "fast"}
+ ]
+}

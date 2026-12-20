@@ -1,0 +1,79 @@
+name: v11 voices
+
+# Makes the v11 voice lines from v11/voices/lines.json with Fish Audio and commits the MP3s to
+# v11/voices/fish/, where the v11 HD workflow picks them up.
+# It also mixes them with the sound effects (no music) into a preview soundtrack and puts it, with the timing,
+# on the "v11-voices" pre-release, so the voices can be checked against the picture before any HD render.
+# Fish Audio: free model s3-pro-free, secret FISH_AUDIO_API_KEY. Runs only when you press "Run workflow".
+on:
+  workflow_dispatch:
+    inputs:
+      fish_voice:
+        description: Fish Audio voice - its fish.audio link or model ID. The default is the "roblox rant" voice.
+        default: '5355e61fa47849b4bac5a3417837eb58'
+
+permissions:
+  contents: write
+
+env:
+  V11: v11
+  W: ${{ github.workspace }}/w
+
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Install tools
+        run: |
+          bash $V11/ci/apt.sh ffmpeg zip
+          bash $V11/ci/pip.sh numpy soundfile
+      - name: Make the voices
+        env:
+          FISH_AUDIO_API_KEY: ${{ secrets.FISH_AUDIO_API_KEY }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE: ${{ inputs.fish_voice }}
+        run: |
+          D=$V11/voices/fish
+          rm -rf "$D"
+          python3 tools/fish_voices.py $V11/voices/lines.json "$D"
+          python3 - "$D" <<'PY'
+          import json, sys
+          s = json.load(open(sys.argv[1] + '/status.json'))
+          if not s['key_present']: sys.exit('The FISH_AUDIO_API_KEY secret is missing in this repo.')
+          bad = {k: v for k, v in s['results'].items() if v != 'ok'}
+          if bad: sys.exit('Fish Audio failed for: ' + json.dumps(bad))
+          print('all', len(s['results']), 'voice lines made')
+          PY
+      - name: Commit the MP3s
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git add -A $V11/voices/fish
+          git diff --cached --quiet || git commit -m "v11: fish voice lines"
+          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
+      - name: Timing and preview soundtrack (voices and sound effects, no music)
+        env:
+          KID_PITCH: '1.35'
+          MOM_PITCH: '1.25'
+          NARR_PITCH: '1.0'
+        run: |
+          mkdir -p $W/out
+          python3 $V11/scripts/timeline.py $V11/voices/fish mp3 $W/out/timeline.json
+          python3 $V11/scripts/audio11.py $W/out/timeline.json $V11/voices/fish mp3 $W/mix.wav
+          ffmpeg -v error -y -i $W/mix.wav -c:a libmp3lame -b:a 192k $W/out/preview-soundtrack.mp3
+          (cd $V11/voices/fish && zip -q $W/out/voices-mp3.zip *.mp3)
+          ls -la $W/out
+      - name: Put them on the v11-voices pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T=v11-voices
+          if gh release view $T >/dev/null 2>&1; then
+            gh release upload $T $W/out/* --clobber
+          else
+            gh release create $T $W/out/* --prerelease --title "$T" --notes "Voice lines and preview soundtrack from workflow run ${{ github.run_number }}." --target "$GITHUB_SHA"
+          fi
