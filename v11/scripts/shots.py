@@ -84,7 +84,7 @@ def hold_aim(prop, name, side, face_to, out=0.07):
     z = Vector(face_to) - c; z = (z - x * z.dot(x)).normalized()
     y = z.cross(x)
     m = Matrix((x, y, z)).transposed().to_4x4(); m.translation = c
-    O(prop).matrix_world = m
+    O(prop).matrix_world = m; O(prop).hide_render = False
     return c
 
 def place(prop, loc, rot=(0, 0, 0)):
@@ -342,7 +342,7 @@ def s_wait(t, lt, d):
     p = kid_sit(t, lean=lerp(-22, 10, k), head=(0, lerp(-6, -6, k), 0), armL=lerp((40, 10), (60, 55), k), armR=lerp((40, 10), (60, 55), k),
                 armLt=-40 * k, armRt=-40 * k, hipz=K(lt, [(0, 0), (0.1, 0.05, 'o'), (0.3, 0, 'i')]))
     pose('kid', p)
-    O('thermo').hide_render = True
+    WAIT_HIDE[0] = True
     set_face('kid', dict(es=lerp(1.0, 1.38, k), ps=lerp(1.0, 0.42, k), browa=(-22, -22), brow=(0.12 * k, 0.12 * k), mopen=max(sp, 0.35 * k),
                          smile=-0.4, sweat=0.8 * k, mwidth=1.05), 'kid')
     cam = K(lt, [(0, (-0.74, 0.8, 1.3)), (d, (-0.76, 1.05, 1.3))])
@@ -376,12 +376,13 @@ def s_bye(t, lt, d):
 
 SHOT_T0 = [0.0]
 HOLD = [None]
+WAIT_HIDE = [False]
 FN = dict(hook=s_hook, thermo=s_thermo, door=s_door, sick=s_sick, see=s_see, read=s_read, shock=s_shock, lie=s_lie,
           okay=s_okay, yes=s_yes, grab=s_grab, wait=s_wait, bye=s_bye)
 
 def reset():
     hide_all()
-    O('thermo').hide_render = False
+    O('thermo').hide_render = True        # shown only by a shot that uses it
     for o in O('thermo').children: o.hide_render = False
     for o in O('controller').children: o.hide_render = False
     place('controller', (-1.05, -2.12, 0.52)); O('ctl_cable').hide_render = False
@@ -395,10 +396,10 @@ def apply(t):
         name, t0 = prev[0], prev[1]
         t = SHOTS[-1][1] - 1e-3; info['cta'] = True
     SHOT_T0[0] = t0
-    HOLD[0] = None
+    HOLD[0] = None; WAIT_HIDE[0] = False
     reset()
     FN[name](t, t - t0, (t1 if not info.get('cta') else SHOTS[-1][1]) - t0)
-    if HOLD[0] and not O('thermo').hide_render:
+    if HOLD[0] and not WAIT_HIDE[0]:
         bpy.context.view_layer.update()
         hold_aim('thermo', HOLD[0][0], HOLD[0][1], O('Cam').matrix_world.to_translation())
     th = O('thermo').hide_render
