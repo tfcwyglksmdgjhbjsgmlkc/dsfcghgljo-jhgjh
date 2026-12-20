@@ -1,0 +1,217 @@
+# Builds the v10 Blender scene: a dark town at night under a red moon, block kids and a giant vampire.
+# Run: python3.11 build.py  (env BLEND=output path, TEX=texture folder)
+import bpy, bmesh, math, random, os, sys, json
+import numpy as np
+from mathutils import Vector, Matrix, Euler, Quaternion
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from world import *
+from mathutils.bvhtree import BVHTree
+TEX = os.environ.get('TEX', '/home/user/work10/tex')
+BLEND = os.environ.get('BLEND', '/home/user/work10/scene.blend')
+QUICK = os.environ.get('QUICK', '0') == '1'
+rnd = random.Random(11)
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+SCOL = sc.collection
+
+# ------------------------------------------------------------------ fog group
+fog = bpy.data.node_groups.new('Fog', 'ShaderNodeTree')
+fog.interface.new_socket('Shader', in_out='INPUT', socket_type='NodeSocketShader')
+fog.interface.new_socket('Shader', in_out='OUTPUT', socket_type='NodeSocketShader')
+gn = fog.nodes; gl = fog.links
+gi = gn.new('NodeGroupInput'); go = gn.new('NodeGroupOutput')
+def val(name, v):
+    n = gn.new('ShaderNodeValue'); n.name = name; n.label = name; n.outputs[0].default_value = v; return n
+def math_(op, a=None, b=None, v1=None, v2=None):
+    n = gn.new('ShaderNodeMath'); n.operation = op
+    if v1 is not None: n.inputs[0].default_value = v1
+    if v2 is not None: n.inputs[1].default_value = v2
+    if a is not None: gl.new(a, n.inputs[0])
+    if b is not None: gl.new(b, n.inputs[1])
+    return n
+cam = gn.new('ShaderNodeCameraData'); lp = gn.new('ShaderNodeLightPath'); geo = gn.new('ShaderNodeNewGeometry')
+sxyz = gn.new('ShaderNodeSeparateXYZ'); gl.new(geo.outputs['Position'], sxyz.inputs[0])
+dens = val('fog_density', 0.004); base = val('fog_base', 0.0); hgt = val('fog_height', 400.0)
+dz = math_('SUBTRACT', sxyz.outputs['Z'], base.outputs[0])
+dz = math_('MAXIMUM', dz.outputs[0], None, v2=0.0)
+dz = math_('DIVIDE', dz.outputs[0], hgt.outputs[0])
+hf = math_('MULTIPLY', dz.outputs[0], None, v2=-1.0)
+hf = math_('EXPONENT', hf.outputs[0])
+de = math_('MULTIPLY', dens.outputs[0], hf.outputs[0])
+od = math_('MULTIPLY', cam.outputs['View Distance'], de.outputs[0])
+od = math_('MULTIPLY', od.outputs[0], None, v2=-1.0)
+tr = math_('EXPONENT', od.outputs[0])
+fac = math_('SUBTRACT', None, tr.outputs[0], v1=1.0)
+fac = math_('MULTIPLY', fac.outputs[0], lp.outputs['Is Camera Ray'])
+fcol = gn.new('ShaderNodeRGB'); fcol.name = 'fog_color'; fcol.outputs[0].default_value = (0.5, 0.58, 0.68, 1)
+em = gn.new('ShaderNodeEmission'); gl.new(fcol.outputs[0], em.inputs['Color'])
+mix = gn.new('ShaderNodeMixShader')
+gl.new(fac.outputs[0], mix.inputs[0]); gl.new(gi.outputs[0], mix.inputs[1]); gl.new(em.outputs[0], mix.inputs[2])
+gl.new(mix.outputs[0], go.inputs[0])
+
+def add_fog(m):
+    nt = m.node_tree; out = [n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'][0]
+    if not out.inputs['Surface'].links: return
+    src = out.inputs['Surface'].links[0].from_socket
+    g = nt.nodes.new('ShaderNodeGroup'); g.node_tree = fog
+    nt.links.new(src, g.inputs[0]); nt.links.new(g.outputs[0], out.inputs['Surface'])
+
+# "night" values used by windows / string lights / lamps. One group per part of town so the lights can go out in a wave.
+NIGHTG = {}
+def night_group(name):
+    g = bpy.data.node_groups.new(name, 'ShaderNodeTree')
+    g.interface.new_socket('Value', in_out='OUTPUT', socket_type='NodeSocketFloat')
+    v = g.nodes.new('ShaderNodeValue'); v.name = 'night'; v.outputs[0].default_value = 0.0
+    o = g.nodes.new('NodeGroupOutput'); g.links.new(v.outputs[0], o.inputs[0]); NIGHTG[name] = g; return g
+nightg = night_group('Night')
+for _i in range(4): night_group(f'NG{_i}')
+night_group('NTree'); night_group('NRoom')
+
+MATS = {}
+def mat(name, color, rough=0.6, emit=None, estr=0.0, metal=0.0, night_emit=None, spec=0.5, group='Night'):
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    nt = m.node_tree; p = nt.nodes['Principled BSDF']
+    p.inputs['Base Color'].default_value = (*color, 1)
+    p.inputs['Roughness'].default_value = rough
+    p.inputs['Metallic'].default_value = metal
+    if emit is not None:
+        p.inputs['Emission Color'].default_value = (*emit, 1)
+        p.inputs['Emission Strength'].default_value = estr
+    if night_emit is not None:  # emission = night * strength
+        ncol, nstr = night_emit
+        p.inputs['Emission Color'].default_value = (*ncol, 1)
+        g = nt.nodes.new('ShaderNodeGroup'); g.node_tree = NIGHTG[group]
+        mm = nt.nodes.new('ShaderNodeMath'); mm.operation = 'MULTIPLY'; mm.inputs[1].default_value = nstr
+        nt.links.new(g.outputs[0], mm.inputs[0]); nt.links.new(mm.outputs[0], p.inputs['Emission Strength'])
+    add_fog(m); MATS[name] = m
+    return m
+
+def node_mat(name, build):
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    nt = m.node_tree; build(nt, nt.nodes['Principled BSDF'])
+    add_fog(m); MATS[name] = m; return m
+
+def stone_build(c1, c2, moss, mossamt=0.55, scale=0.05):
+    def b(nt, p):
+        N = nt.nodes; L = nt.links
+        tc = N.new('ShaderNodeTexCoord')
+        n1 = N.new('ShaderNodeTexNoise'); n1.inputs['Scale'].default_value = scale * 6; n1.inputs['Detail'].default_value = 8
+        n2 = N.new('ShaderNodeTexNoise'); n2.inputs['Scale'].default_value = scale * 40; n2.inputs['Detail'].default_value = 6
+        vo = N.new('ShaderNodeTexVoronoi'); vo.feature = 'DISTANCE_TO_EDGE'; vo.inputs['Scale'].default_value = scale * 20
+        for n in (n1, n2, vo): L.new(tc.outputs['Object'], n.inputs['Vector'])
+        geo = N.new('ShaderNodeNewGeometry'); sz = N.new('ShaderNodeSeparateXYZ'); L.new(geo.outputs['Normal'], sz.inputs[0])
+        # moss where surface faces up, broken by noise
+        mup = N.new('ShaderNodeMath'); mup.operation = 'MULTIPLY_ADD'
+        L.new(sz.outputs['Z'], mup.inputs[0]); mup.inputs[1].default_value = 1.0
+        L.new(n1.outputs['Fac'], mup.inputs[2])
+        mr = N.new('ShaderNodeMapRange'); mr.inputs['From Min'].default_value = 1.0 - mossamt + 0.25; mr.inputs['From Max'].default_value = 1.0 - mossamt + 0.55
+        L.new(mup.outputs[0], mr.inputs['Value'])
+        sr = N.new('ShaderNodeValToRGB'); sr.color_ramp.elements[0].color = (*c1, 1); sr.color_ramp.elements[1].color = (*c2, 1)
+        L.new(n2.outputs['Fac'], sr.inputs['Fac'])
+        mx = N.new('ShaderNodeMix'); mx.data_type = 'RGBA'
+        L.new(mr.outputs['Result'], mx.inputs['Factor']); L.new(sr.outputs['Color'], mx.inputs[6])
+        mx.inputs[7].default_value = (*moss, 1)
+        # dark cracks
+        cr = N.new('ShaderNodeMapRange'); cr.inputs['From Min'].default_value = 0.0; cr.inputs['From Max'].default_value = 0.06
+        cr.inputs['To Min'].default_value = 0.35; L.new(vo.outputs['Distance'], cr.inputs['Value'])
+        mul = N.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'; mul.inputs['Factor'].default_value = 1.0
+        L.new(mx.outputs[2], mul.inputs[6]); L.new(cr.outputs['Result'], mul.inputs[7])
+        L.new(mul.outputs[2], p.inputs['Base Color'])
+        p.inputs['Roughness'].default_value = 0.92
+        bp = N.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = 0.6
+        add = N.new('ShaderNodeMath'); add.operation = 'ADD'
+        L.new(n2.outputs['Fac'], add.inputs[0]); L.new(cr.outputs['Result'], add.inputs[1])
+        L.new(add.outputs[0], bp.inputs['Height']); L.new(bp.outputs['Normal'], p.inputs['Normal'])
+    return b
+
+#@@MATERIALS@@
+# ------------------------------------------------------------------ primitives
+_mc = {}
+def box_mesh(sx, sy, sz):
+    k = (round(sx, 3), round(sy, 3), round(sz, 3))
+    if k in _mc: return _mc[k]
+    me = bpy.data.meshes.new('box'); bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts: v.co.x *= sx; v.co.y *= sy; v.co.z *= sz
+    bm.to_mesh(me); bm.free(); _mc[k] = me; return me
+
+def link(ob, parent=None):
+    SCOL.objects.link(ob)
+    if parent: ob.parent = parent
+    return ob
+
+def box(name, size, loc, m, parent=None, bevel=0.0, rot=(0, 0, 0)):
+    ob = bpy.data.objects.new(name, box_mesh(*size)); ob.location = loc; ob.rotation_euler = rot
+    ob.data.materials.clear() if False else None
+    if not ob.data.materials: ob.data.materials.append(m)
+    ob.material_slots[0].link = 'OBJECT'; ob.material_slots[0].material = m
+    if bevel:
+        b = ob.modifiers.new('bev', 'BEVEL'); b.width = bevel; b.segments = 2; b.limit_method = 'NONE'
+    return link(ob, parent)
+
+def empty(name, loc=(0, 0, 0), parent=None):
+    e = bpy.data.objects.new(name, None); e.location = loc; return link(e, parent)
+
+def mesh_from_bm(name, bm, m, parent=None, smooth=False):
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    if smooth:
+        for pl in me.polygons: pl.use_smooth = True
+    me.materials.append(m); ob = bpy.data.objects.new(name, me); return link(ob, parent)
+
+def prism_roof(name, w, d, h, loc, m, overhang=0.6, parent=None):
+    """gable roof, ridge along x"""
+    bm = bmesh.new(); W = w / 2 + overhang; D = d / 2 + overhang
+    vs = [bm.verts.new(v) for v in [(-W, -D, 0), (W, -D, 0), (W, D, 0), (-W, D, 0), (-W, 0, h), (W, 0, h)]]
+    for f in [(0, 1, 5, 4), (2, 3, 4, 5), (0, 4, 3), (1, 2, 5), (0, 3, 2, 1)]:
+        bm.faces.new([vs[i] for i in f])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = mesh_from_bm(name, bm, m, parent); ob.location = loc
+    s = ob.modifiers.new('sol', 'SOLIDIFY'); s.thickness = 0.35
+    return ob
+
+def pyramid(name, w, h, loc, m, parent=None):
+    bm = bmesh.new(); W = w / 2
+    vs = [bm.verts.new(v) for v in [(-W, -W, 0), (W, -W, 0), (W, W, 0), (-W, W, 0), (0, 0, h)]]
+    for f in [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (3, 2, 1, 0)]: bm.faces.new([vs[i] for i in f])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = mesh_from_bm(name, bm, m, parent); ob.location = loc; return ob
+
+def cyl(name, r, h, loc, m, verts=16, parent=None, rot=(0, 0, 0), r2=None):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=verts, radius1=r, radius2=r if r2 is None else r2, depth=h)
+    ob = mesh_from_bm(name, bm, m, parent, smooth=True); ob.location = loc; ob.rotation_euler = rot; return ob
+
+def ball(name, r, loc, m, parent=None, scale=(1, 1, 1), seg=24):
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=seg // 2, radius=r)
+    ob = mesh_from_bm(name, bm, m, parent, smooth=True); ob.location = loc; ob.scale = scale; return ob
+
+# ------------------------------------------------------------------ world (sky) + lights
+w = bpy.data.worlds.new('sky'); sc.world = w; w.use_nodes = True
+WN = w.node_tree.nodes; WL = w.node_tree.links
+bg = WN['Background']
+tc = WN.new('ShaderNodeTexCoord'); sep = WN.new('ShaderNodeSeparateXYZ'); WL.new(tc.outputs['Generated'], sep.inputs[0])
+ramp = WN.new('ShaderNodeValToRGB'); ramp.name = 'skyramp'
+ramp.color_ramp.elements[0].position = 0.0; ramp.color_ramp.elements[1].position = 0.45
+WL.new(sep.outputs['Z'], ramp.inputs['Fac'])
+vor = WN.new('ShaderNodeTexVoronoi'); vor.inputs['Scale'].default_value = 260; WL.new(tc.outputs['Generated'], vor.inputs['Vector'])
+st = WN.new('ShaderNodeMapRange'); st.inputs['From Min'].default_value = 0.93; st.inputs['From Max'].default_value = 1.0
+st.inputs['To Max'].default_value = 3.0
+WL.new(vor.outputs['Color'], st.inputs['Value'])  # color -> first channel
+sv = WN.new('ShaderNodeValue'); sv.name = 'stars'; sv.outputs[0].default_value = 0.0
+stm = WN.new('ShaderNodeMath'); stm.operation = 'MULTIPLY'; WL.new(st.outputs['Result'], stm.inputs[0]); WL.new(sv.outputs[0], stm.inputs[1])
+up = WN.new('ShaderNodeMath'); up.operation = 'GREATER_THAN'; up.inputs[1].default_value = 0.05; WL.new(sep.outputs['Z'], up.inputs[0])
+stm2 = WN.new('ShaderNodeMath'); stm2.operation = 'MULTIPLY'; WL.new(stm.outputs[0], stm2.inputs[0]); WL.new(up.outputs[0], stm2.inputs[1])
+addc = WN.new('ShaderNodeMix'); addc.data_type = 'RGBA'; addc.blend_type = 'ADD'
+WL.new(stm2.outputs[0], addc.inputs['Factor']); WL.new(ramp.outputs['Color'], addc.inputs[6]); addc.inputs[7].default_value = (0.8, 0.85, 1, 1)
+WL.new(addc.outputs[2], bg.inputs['Color'])
+
+def light(name, kind, loc, energy, color, size=0.5, rot=(0, 0, 0)):
+    ld = bpy.data.lights.new(name, kind); ld.energy = energy; ld.color = color
+    if kind == 'SUN': ld.angle = math.radians(size)
+    else: ld.shadow_soft_size = size
+    ob = bpy.data.objects.new(name, ld); ob.location = loc; ob.rotation_euler = rot; return link(ob)
+sun = light('sun', 'SUN', (0, 0, 100), 4.0, (1.0, 0.93, 0.82), 2.0, (math.radians(50), 0, math.radians(-35)))
+moon = light('moon', 'SUN', (0, 0, 100), 0.0, (0.55, 0.68, 1.0), 1.0, (math.radians(55), 0, math.radians(150)))
+key = light('keylight', 'AREA', (0, 0, 5), 0.0, (1, 0.85, 0.7), 2.0)
+key.data.shape = 'DISK'; key.data.size = 3.0
+

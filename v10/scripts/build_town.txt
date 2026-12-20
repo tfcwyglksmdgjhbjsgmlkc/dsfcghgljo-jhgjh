@@ -1,0 +1,330 @@
+rim = light('rimlight', 'AREA', (0, 0, 5), 0.0, (0.6, 0.75, 1.0), 2.0)
+rim.data.shape = 'DISK'; rim.data.size = 4.0
+
+def ngroup(x): return max(0, min(3, int((x + 60) / 30)))
+
+# ------------------------------------------------------------------ ground, road, snow banks
+bm = bmesh.new(); bmesh.ops.create_grid(bm, x_segments=120, y_segments=120, size=200)
+rr_ = random.Random(3)
+for v in bm.verts:
+    x, y = v.co.x, v.co.y
+    if abs(y) > 26 or abs(x) > 80:
+        v.co.z = 1.5 * math.sin(x * 0.05 + 1) * math.cos(y * 0.04) + 0.02 * max(0.0, abs(y) - 26) ** 1.3
+ground = mesh_from_bm('ground', bm, M['snowbig'], smooth=True)
+M['road'] = node_mat('road', stone_build((0.09, 0.09, 0.10), (0.20, 0.19, 0.18), (0.05, 0.07, 0.04), 0.3, 0.7))
+box('road', (220, STREET_HALF * 2 - 0.6, 0.06), (0, 0, 0.03), M['road'])
+
+
+# ------------------------------------------------------------------ string-light helper: many small bulbs in one mesh
+def bulbs_mesh(name, pts, m, r=0.07, parent=None):
+    bm = bmesh.new()
+    for p in pts:
+        res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r)
+        for v in res['verts']: v.co += Vector(p)
+    ob = mesh_from_bm(name, bm, m, parent, smooth=True); return ob
+def wire_mesh(name, pts, parent=None, r=0.012):
+    cu = bpy.data.curves.new(name, 'CURVE'); cu.dimensions = '3D'; cu.bevel_depth = r; cu.bevel_resolution = 0
+    sp = cu.splines.new('POLY'); sp.points.add(len(pts) - 1)
+    for i, p in enumerate(pts): sp.points[i].co = (*p, 1)
+    ob = bpy.data.objects.new(name, cu); ob.data.materials.append(M['iron']); return link(ob, parent)
+def strand(a, b, sag, step=0.45, clip=None):
+    a = Vector(a); b = Vector(b); n = max(2, int((b - a).length / step)); out = []
+    for i in range(n + 1):
+        t = i / n; p = a.lerp(b, t)
+        if clip: p.z -= sag * abs(math.sin(math.pi * ((t * (b - a).length / clip) % 1.0)))
+        else: p.z -= sag * 4 * t * (1 - t)
+        out.append(tuple(p))
+    return out
+
+# ------------------------------------------------------------------ houses (gable facing the street, thick snow on the roof)
+HOUSES = []
+def gable(name, w, d, rh, loc, m, overhang, parent, solid=0.3):
+    ob = prism_roof(name, d, w, rh, loc, m, overhang, parent); ob.rotation_euler = (0, 0, math.pi / 2)
+    if solid is None: ob.modifiers.clear()
+    else: ob.modifiers['sol'].thickness = solid
+    return ob
+def house(x, side, w, d, h, wall, roof, seed, front=FRONT, lights=True, hollow=False):
+    r = random.Random(seed); g = ngroup(x)
+    y0 = side * (front + d / 2)
+    root = empty(f'house{seed}', (x, y0, 0)); root.rotation_euler = (0, 0, 0 if side > 0 else math.pi)
+    # local frame: facade at local y = -d/2 (faces the street)
+    fy = -d / 2
+    if not hollow:
+        box(f'h{seed}_walls', (w, d, h), (0, 0, h / 2), wall, root)
+    rh = w * 0.42
+    gable(f'h{seed}_gw', w, d, rh, (0, 0, h), wall, 0.0, root, None)
+    gable(f'h{seed}_roof', w, d, rh, (0, 0, h + 0.02), roof, 0.6, root, 0.3)
+    box(f'h{seed}_base', (w + 0.2, d + 0.2, 0.7), (0, 0, 0.35), M['trim'], root)
+    if r.random() < 0.6:
+        box(f'h{seed}_chim', (0.9, 0.9, 2.6), (w * 0.22, d * 0.15, h + rh * 0.55 + 0.8), ROOFS[2], root)
+        box(f'h{seed}_chims', (1.05, 1.05, 0.25), (w * 0.22, d * 0.15, h + rh * 0.55 + 2.2), ROOFS[1], root)
+    W = WINM[g]
+    def window(tag, xx, zz, ww=1.2, hh=1.4):
+        box(f'h{seed}_wf{tag}', (ww + 0.3, 0.12, hh + 0.3), (xx, fy - 0.04, zz), M['trim'], root)
+        box(f'h{seed}_w{tag}', (ww, 0.12, hh), (xx, fy - 0.08, zz), W, root)
+        box(f'h{seed}_wx{tag}', (0.07, 0.14, hh), (xx, fy - 0.1, zz), M['trim'], root)
+        box(f'h{seed}_wy{tag}', (ww, 0.14, 0.07), (xx, fy - 0.1, zz), M['trim'], root)
+        box(f'h{seed}_ws{tag}', (ww + 0.4, 0.3, 0.12), (xx, fy - 0.15, zz - hh / 2 - 0.12), M['trim'], root)
+    if not hollow:
+        for k, xx in enumerate((-w * 0.28, w * 0.28)):
+            window(f'a{k}', xx, h * 0.3)
+            window(f'b{k}', xx, h * 0.74)
+        box(f'h{seed}_door', (1.2, 0.14, 2.3), (0, fy - 0.06, 1.15 + 0.35), r.choice([M['door'], M['door2']]), root)
+        box(f'h{seed}_doorf', (1.5, 0.1, 2.5), (0, fy - 0.03, 1.25 + 0.35), M['trim'], root)
+        if False:
+            tor = bpy.data.meshes.new(f'h{seed}_wreathm'); bmw = bmesh.new()
+            bmesh.ops.create_cone(bmw, cap_ends=False, segments=16, radius1=0.38, radius2=0.38, depth=0.12)
+            bmw.to_mesh(tor); bmw.free(); tor.materials.append(M['wreath'])
+            wo = bpy.data.objects.new(f'h{seed}_wreath', tor); wo.location = (0, fy - 0.2, 2.3); wo.rotation_euler = (math.pi / 2, 0, 0); link(wo, root)
+            m_ = wo.modifiers.new('sol', 'SOLIDIFY'); m_.thickness = 0.16
+            box(f'h{seed}_bow', (0.25, 0.08, 0.16), (0, fy - 0.3, 1.98), M['red'], root)
+    window('g', 0, h + rh * 0.35, 0.8, 0.8)
+    if False:
+        # string lights along the front gable edges and over the door
+        ov = 0.6; yy = fy - ov - 0.05
+        L_ = strand((-w / 2 - ov, yy, h - 0.05), (0, yy, h + rh + 0.15), 0.12, 0.42, 1.1)
+        R_ = strand((0, yy, h + rh + 0.15), (w / 2 + ov, yy, h - 0.05), 0.12, 0.42, 1.1)
+        pts = L_ + R_[1:]
+        bulbs_mesh(f'h{seed}_bulbs', [Vector(p) - Vector((0, 0, 0.07)) for p in pts], BULBM[g], 0.075, root)
+        wire_mesh(f'h{seed}_wire', pts, root)
+        D_ = strand((-1.2, fy - 0.25, 2.95), (1.2, fy - 0.25, 2.95), 0.35, 0.3)
+        bulbs_mesh(f'h{seed}_bulbsd', [Vector(p) - Vector((0, 0, 0.06)) for p in D_], BULBM[g], 0.06, root)
+    HOUSES.append(dict(x=x, y=y0, w=w, d=d, h=h, side=side, root=root.name, g=g))
+    return root
+
+seed = 0
+for side in (1, -1):
+    x = -78.0
+    while x < 78:
+        w = rnd.uniform(7.5, 9.5); d = rnd.uniform(8, 10); h = rnd.uniform(5.6, 7.4)
+        cx = x + w / 2
+        skip = side == 1 and abs(cx - MIA[0]) < (w / 2 + MIA_W / 2 + 1.0)
+        skip = skip or (side == -1 and abs(cx - TREE[0]) < 13)
+        if not skip:
+            house(cx, side, w, d, h, rnd.choice(WALLS), rnd.choice(ROOFS), seed); seed += 1
+        x += w + rnd.uniform(2.5, 4.5)
+for side in (1, -1):
+    for k in range(12):
+        cx = -72 + k * 13 + rnd.uniform(-2, 2)
+        if side == 1 and abs(cx - MIA[0]) < 12: continue
+        house(cx, side, rnd.uniform(7, 9), 8, rnd.uniform(6, 8.5), rnd.choice(WALLS), rnd.choice(ROOFS), seed, front=FRONT + 14, lights=rnd.random() < 0.6); seed += 1
+
+# ------------------------------------------------------------------ her house (hollow upstairs bedroom with a real window)
+mx, my = MIA
+MH = empty('miahouse', (mx, my, 0))
+wallm = WALLS[0]; t = 0.3; W2, D2 = MIA_W / 2, MIA_D
+wx0, wx1 = -WIN_W / 2, WIN_W / 2; wz0, wz1 = WIN[2] - WIN_H / 2, WIN[2] + WIN_H / 2
+# front wall in pieces around the bedroom window and the front door
+dz1 = 2.6
+box('mh_f_left', (W2 + wx0, t, MIA_H), ((-W2 + wx0) / 2, t / 2, MIA_H / 2), wallm, MH)
+box('mh_f_right', (W2 - wx1, t, MIA_H), ((W2 + wx1) / 2, t / 2, MIA_H / 2), wallm, MH)
+box('mh_f_top', (WIN_W, t, MIA_H - wz1), (0, t / 2, (MIA_H + wz1) / 2), wallm, MH)
+box('mh_f_mid', (WIN_W, t, wz0 - dz1), (0, t / 2, (wz0 + dz1) / 2), wallm, MH)
+box('mh_back', (MIA_W, t, MIA_H), (0, D2 - t / 2, MIA_H / 2), wallm, MH)
+for sx in (-1, 1): box(f'mh_side{sx}', (t, D2, MIA_H), (sx * (W2 - t / 2), D2 / 2, MIA_H / 2), wallm, MH)
+box('mh_floor2', (MIA_W - 0.2, D2 - 0.2, 0.25), (0, D2 / 2, FLOOR2 - 0.12), M['floor'], MH)
+box('mh_ceil', (MIA_W - 0.2, D2 - 0.2, 0.2), (0, D2 / 2, MIA_H - 0.1), M['ceiling'], MH)
+box('mh_ground', (MIA_W - 0.2, D2 - 0.2, 0.2), (0, D2 / 2, 0.1), M['floor'], MH)
+# door (hinged on its left edge) + dark hall behind
+DH = empty('mia_door', (-0.8, -0.05, 0.0), MH)
+box('mia_doorb', (1.6, 0.14, dz1 - 0.05), (0.8, 0, dz1 / 2), M['door2'], DH)
+box('mh_doorf', (2.0, 0.1, dz1 + 0.25), (0, -0.04, (dz1 + 0.25) / 2), M['trim'], MH)
+# fake hole for the door: the trim frame goes round it, the wall pieces leave it open
+box('mh_f_lowl', (0.01, 0.01, 0.01), (0, 0, -5), wallm, MH)
+# ground floor windows (glow panels)
+for k, xx in enumerate((-2.9, 2.9)):
+    box(f'mh_gwf{k}', (1.5, 0.12, 1.7), (xx, -0.05, 1.9), M['trim'], MH)
+    box(f'mh_gw{k}', (1.2, 0.12, 1.4), (xx, -0.08, 1.9), WINM[1], MH)
+# bedroom window frame + cross bars + sill
+for nm, sz, lc in (('top', (WIN_W + 0.3, 0.4, 0.15), (0, 0.05, wz1 + 0.07)), ('bot', (WIN_W + 0.5, 0.55, 0.15), (0, -0.05, wz0 - 0.07)),
+                   ('l', (0.15, 0.4, WIN_H + 0.3), (wx0 - 0.07, 0.05, WIN[2])), ('r', (0.15, 0.4, WIN_H + 0.3), (wx1 + 0.07, 0.05, WIN[2])),
+                   ('mv', (0.06, 0.08, WIN_H), (0, 0.15, WIN[2])), ('mh', (WIN_W, 0.08, 0.06), (0, 0.15, WIN[2]))):
+    box(f'mh_win_{nm}', sz, lc, M['trim'], MH)
+gl_ = box('mh_win_glass', (WIN_W, 0.03, WIN_H), (0, 0.10, WIN[2]), M['glass'], MH); gl_.visible_shadow = False
+# porch roof under her window (her brother stands on it), on two posts
+PORCH_Z = FLOOR2 - 0.45
+box('mh_porch', (3.8, 2.4, 0.22), (0, -1.2, PORCH_Z - 0.11), ROOFS[0], MH, bevel=0.03)
+box('mh_porchedge', (3.9, 0.14, 0.3), (0, -2.4, PORCH_Z - 0.15), M['trim'], MH)
+for sx in (-1, 1): box(f'mh_post{sx}', (0.2, 0.2, PORCH_Z - 0.2), (sx * 1.75, -2.25, (PORCH_Z - 0.2) / 2), M['trim'], MH)
+# roof on her house + lights (group 1)
+rh = MIA_W * 0.42
+gable('mh_gw', MIA_W, MIA_D, rh, (0, D2 / 2, MIA_H), wallm, 0.0, MH, None)
+gable('mh_roof', MIA_W, MIA_D, rh, (0, D2 / 2, MIA_H + 0.02), ROOFS[0], 0.6, MH, 0.3)
+yy = -0.65
+pts = strand((-W2 - 0.6, yy, MIA_H - 0.05), (0, yy, MIA_H + rh + 0.15), 0.12, 0.42, 1.1) + strand((0, yy, MIA_H + rh + 0.15), (W2 + 0.6, yy, MIA_H - 0.05), 0.12, 0.42, 1.1)[1:]
+# bulbs round the bedroom window (inside and out)
+wp = strand((wx0 - 0.15, -0.12, wz1 + 0.12), (wx1 + 0.15, -0.12, wz1 + 0.12), 0.18, 0.28)
+HOUSES.append(dict(x=mx, y=my + D2 / 2, w=MIA_W, d=MIA_D, h=MIA_H, side=1, root='miahouse', g=2))
+
+# ------------------------------------------------------------------ the bedroom
+RM = empty('room', (mx, my, 0))
+ix0, ix1, iy0, iy1 = -W2 + t + 0.02, W2 - t - 0.02, t + 0.02, D2 - t - 0.02
+fz, cz = FLOOR2, MIA_H - 0.2
+for nm, sz, lc in (('back', (ix1 - ix0, 0.05, cz - fz), (0, iy1, (fz + cz) / 2)),
+                   ('l', (0.05, iy1 - iy0, cz - fz), (ix0, (iy0 + iy1) / 2, (fz + cz) / 2)),
+                   ('r', (0.05, iy1 - iy0, cz - fz), (ix1, (iy0 + iy1) / 2, (fz + cz) / 2))):
+    box(f'rm_wp_{nm}', sz, lc, M['wallpaper'], RM)
+for nm, sz, lc in (('fl', (wx0 - ix0, 0.05, cz - fz), ((ix0 + wx0) / 2, iy0, (fz + cz) / 2)), ('fr', (ix1 - wx1, 0.05, cz - fz), ((ix1 + wx1) / 2, iy0, (fz + cz) / 2)),
+                   ('ft', (WIN_W, 0.05, cz - wz1), (0, iy0, (cz + wz1) / 2)), ('fb', (WIN_W, 0.05, wz0 - fz), (0, iy0, (wz0 + fz) / 2))):
+    box(f'rm_wp_{nm}', sz, lc, M['wallpaper'], RM)
+# skirting + beams
+box('rm_skirt', (ix1 - ix0, 0.08, 0.25), (0, iy1 - 0.05, fz + 0.12), M['wood'], RM)
+for k in range(4): box(f'rm_beam{k}', (ix1 - ix0, 0.3, 0.3), (0, iy0 + 1.2 + k * 2.2, cz - 0.15), M['wood'], RM)
+# bed: against the right wall, head end at the window wall
+bx0, bx1, by0, by1 = ix1 - 2.0, ix1 - 0.05, iy0 + 0.3, iy0 + 2.7
+bcx, bcy = (bx0 + bx1) / 2, (by0 + by1) / 2
+box('bed_frame', (bx1 - bx0, by1 - by0, 0.45), (bcx, bcy, fz + 0.22), M['wood'], RM)
+box('bed_head', (bx1 - bx0, 0.15, 1.4), (bcx, by0 - 0.05, fz + 0.7), M['wood'], RM)
+box('bed_foot', (bx1 - bx0, 0.15, 0.9), (bcx, by1 + 0.05, fz + 0.45), M['wood'], RM)
+box('bed_mattress', (bx1 - bx0 - 0.1, by1 - by0 - 0.1, 0.3), (bcx, bcy, fz + 0.6), M['sheet'], RM, bevel=0.06)
+box('bed_pillow', (1.2, 0.5, 0.22), (bcx, by0 + 0.4, fz + 0.85), M['sheet'], RM, bevel=0.09)
+box('bed_quilt', (bx1 - bx0 + 0.06, by1 - by0 - 0.8, 0.12), (bcx, bcy + 0.38, fz + 0.79), M['quilt'], RM, bevel=0.04)
+BED = (bcx, bcy, fz + 0.75)
+cx0, cx1 = ix0 + 0.05, ix0 + 2.0; ccx = (cx0 + cx1) / 2
+box('bed2_frame', (cx1 - cx0, by1 - by0, 0.45), (ccx, bcy, fz + 0.22), M['wood'], RM)
+box('bed2_head', (cx1 - cx0, 0.15, 1.4), (ccx, by0 - 0.05, fz + 0.7), M['wood'], RM)
+box('bed2_foot', (cx1 - cx0, 0.15, 0.9), (ccx, by1 + 0.05, fz + 0.45), M['wood'], RM)
+box('bed2_mattress', (cx1 - cx0 - 0.1, by1 - by0 - 0.1, 0.3), (ccx, bcy, fz + 0.6), M['sheet'], RM, bevel=0.06)
+box('bed2_pillow', (1.2, 0.5, 0.16), (ccx, by0 + 0.4, fz + 0.83), M['sheet'], RM, bevel=0.07)
+Q2 = empty('bed2_quiltp', (ccx, by1 - 0.05, fz + 0.75), RM)     # pivot at the foot end; the rig scales it along y
+box('bed2_quilt', (cx1 - cx0 + 0.06, 1.0, 0.5), (0, -0.5, 0.18), M['quilt'], Q2, bevel=0.12)
+box('rm_stand2', (0.7, 0.6, 0.7), (cx1 + 0.55, by0 + 0.1, fz + 0.35), M['wood'], RM)
+BED2 = (mx + ccx, my + by0 + 0.4, fz + 0.85)
+# the shadow that rises on the left wall behind his bed: head with pointed ears, high collar, cape
+bm = bmesh.new(); pts_ = []
+prof = [(0.0, 0.0), (1.6, 0.0), (1.75, 1.2), (2.6, 2.4), (1.2, 2.2), (1.05, 2.6), (0.75, 2.75), (0.62, 3.3), (0.42, 3.75), (0.33, 3.55), (0.2, 3.62), (0.0, 3.6)]
+vs_ = [bm.verts.new((0.0, x, z)) for x, z in prof] + [bm.verts.new((0.0, -x, z)) for x, z in reversed(prof[1:-1])]
+bm.faces.new(vs_)
+shd = mesh_from_bm('wallshadow', bm, M['shadow'], RM); shd.location = (ix0 + 0.06, by0 + 0.75, fz + 0.2)
+# two red eyes for the gap between the closed curtains (shown at the end)
+for sx in (-1, 1): ball(f'gap_eye{sx}', 0.035, (0.45 + sx * 0.07, iy0 + 0.55, WIN[2] - 0.05), M['redglow'], RM, scale=(1, 0.5, 0.7))
+# nightstand + lamp, bunting, picture, rug
+box('rm_stand', (0.7, 0.6, 0.7), (bx0 - 0.55, by0 + 0.1, fz + 0.35), M['wood'], RM)
+cyl('rm_lampbase', 0.08, 0.4, (bx0 - 0.55, by0 + 0.1, fz + 0.9), M['trim'], 12, RM)
+cyl('rm_lampshade', 0.25, 0.3, (bx0 - 0.55, by0 + 0.1, fz + 1.2), M['lampshade'], 16, RM, r2=0.16)
+rl = bpy.data.lights.new('room_light', 'POINT'); rl.energy = 0; rl.color = (1.0, 0.65, 0.35); rl.shadow_soft_size = 0.3
+rlo = bpy.data.objects.new('room_light', rl); rlo.location = (bx0 - 0.55, by0 + 0.1, fz + 1.15); link(rlo, RM)
+fill = bpy.data.lights.new('room_fill', 'AREA'); fill.energy = 0; fill.color = (0.6, 0.72, 1.0); fill.size = 1.8
+flo = bpy.data.objects.new('room_fill', fill); flo.location = (mx, my + iy0 + 0.6, WIN[2]); flo.rotation_euler = (math.radians(-80), 0, 0); link(flo)   # world space: the rig moves it
+bcol = [M['red'], M['wreath'], WALLS[2], WALLS[0]]
+for k in range(14):
+    xx = ix0 + 0.4 + k * (ix1 - ix0 - 0.8) / 13; zz = cz - 0.45 - 0.35 * math.sin(math.pi * k / 13)
+    bm = bmesh.new(); vs = [bm.verts.new(v) for v in ((-0.17, 0, 0.12), (0.17, 0, 0.12), (0, 0, -0.25))]; bm.faces.new(vs)
+    o = mesh_from_bm(f'rm_flag{k}', bm, bcol[k % 4], RM); o.location = (xx, iy1 - 0.08, zz)
+box('rm_picf', (1.1, 0.06, 0.8), (-1.6, iy1 - 0.06, fz + 2.1), M['wood'], RM)
+box('rm_pic', (0.9, 0.06, 0.6), (-1.6, iy1 - 0.1, fz + 2.1), WALLS[0], RM)
+cyl('rm_rug', 1.3, 0.02, (-0.8, iy0 + 4.0, fz + 0.02), M['quilt'], 32, RM)
+# curtains either side of the window (candy stripes)
+for sx in (-1, 1): box(f'rm_curt{sx}', (0.45, 0.1, WIN_H + 0.6), (sx * (WIN_W / 2 + 0.3), iy0 + 0.1, WIN[2] - 0.1), M['red'], RM, bevel=0.03)
+
+# ------------------------------------------------------------------ lamps + strings across the street
+for i, (lx, ly) in enumerate(LAMPS):
+    L0 = empty(f'lamp{i}', (lx, ly, 0))
+    cyl(f'lamp_pole{i}', 0.09, 4.4, (0, 0, 2.2), M['iron'], 8, L0)
+    box(f'lamp_glass{i}', (0.45, 0.45, 0.6), (0, 0, 4.6), M['lampglass'], L0)
+    pyramid(f'lamp_cap{i}', 0.75, 0.38, (0, 0, 4.92), M['iron'], L0)
+    ball(f'lamp_snow{i}', 0.12, (0, 0, 5.32), M['iron'], L0, seg=12)
+    ld = bpy.data.lights.new(f'lamp_light{i}', 'POINT'); ld.energy = 0; ld.color = (1.0, 0.7, 0.4); ld.shadow_soft_size = 0.3
+    lo = bpy.data.objects.new(f'lamp_light{i}', ld); lo.location = (0, 0, 4.4); link(lo, L0)
+for k, xs in enumerate(()):
+    a = (xs, -STREET_HALF - 1.0, 6.8); b = (xs + 3, STREET_HALF + 1.0, 6.8)
+    pts = strand(a, b, 1.3, 0.5)
+    g = ngroup(xs)
+    bulbs_mesh(f'xs_bulbs{k}', [Vector(p) - Vector((0, 0, 0.09)) for p in pts], BULBM[g], 0.09)
+    wire_mesh(f'xs_wire{k}', pts)
+    for p in (a, b): cyl(f'xs_pole{k}_{p[1]:.0f}', 0.08, 6.8, (p[0], p[1], 3.4), M['iron'], 8)
+
+# ------------------------------------------------------------------ snowy pines (linked meshes) + the town tree
+def pine_mesh(name, green):
+    bm = bmesh.new()
+    for k, (r, z, hh) in enumerate(((2.2, 2.0, 3.6), (1.7, 3.8, 3.2), (1.1, 5.4, 2.8))):
+        res = bmesh.ops.create_cone(bm, cap_ends=True, segments=9, radius1=r, radius2=0.05, depth=hh)
+        for v in res['verts']: v.co.z += z
+        for f in res['faces'] if 'faces' in res else []: f.material_index = 0
+        res = bmesh.ops.create_cone(bm, cap_ends=True, segments=9, radius1=r * 0.82, radius2=0.04, depth=hh * 0.62)
+        for v in res['verts']: v.co.z += z + hh * 0.26
+    res = bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=0.25, radius2=0.25, depth=1.4)
+    for v in res['verts']: v.co.z += 0.7
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    me.materials.append(green); me.materials.append(M['pine'])
+    # snow cones are the 2nd, 4th, 6th cone: tag faces by vertex height band
+    import numpy as _np
+    nf = len(me.polygons); per = nf // 7 if nf % 7 == 0 else None
+    if per:
+        for i, pl in enumerate(me.polygons): pl.material_index = 1 if (i // per) in (1, 3, 5) else 0
+    return me
+PM = pine_mesh('pine', M['pine']); PM2 = pine_mesh('pine2', M['pine2'])
+def pine(name, loc, s, me=None):
+    ob = bpy.data.objects.new(name, me or (PM if rnd.random() < 0.5 else PM2)); ob.location = loc
+    ob.scale = (s, s, s * rnd.uniform(0.9, 1.3)); ob.rotation_euler = (0, 0, rnd.uniform(0, 6.28)); return link(ob)
+k = 0
+for i in range(520):
+    x = rnd.uniform(-160, 160); y = rnd.uniform(-160, 160)
+    if abs(y) < 31 and abs(x) < 85: continue
+    if abs(x) < 26 and 30 < y < 75: continue
+    if abs(x) < 40 and -75 < y < -30: continue        # and the space where the vampire stands          # keep the space behind her house clear for the giant
+    pine(f'pine_t{k}', (x, y, -0.3), rnd.uniform(1.2, 2.4)); k += 1
+# distant snowy mountains
+for i in range(22):
+    a = i / 22 * 2 * math.pi + rnd.uniform(-0.1, 0.1); r = rnd.uniform(700, 1000); h = rnd.uniform(200, 420)
+    c = cyl(f'mtn{i}', rnd.uniform(220, 380), h, (math.cos(a) * r, math.sin(a) * r, h / 2 - 40), M['mountain'], 7, r2=rnd.uniform(5, 30))
+    c.rotation_euler = (0, 0, rnd.uniform(0, 6))
+
+# ------------------------------------------------------------------ snowmen (linked meshes): one in nearly every front yard
+def snowman_mesh(name, variant):
+    bm = bmesh.new(); mi = []
+    def sph(r, c, m):
+        res = bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=12, radius=r)
+        for v in res['verts']: v.co += Vector(c)
+        for f in {f for v in res['verts'] for f in v.link_faces}: f.material_index = m
+    sph(0.75, (0, 0, 0.68), 0); sph(0.55, (0, 0, 1.72), 0); sph(0.4, (0, 0, 2.5), 0)
+    for sy in (-1, 1): sph(0.06, (-0.34, sy * 0.13, 2.6), 1)          # coal eyes, face looks to -x
+    for k in range(3): sph(0.06, (-0.54 + 0.06 * abs(k - 1), 0, 1.9 - k * 0.25), 1)
+    res = bmesh.ops.create_cone(bm, cap_ends=True, segments=8, radius1=0.07, radius2=0.005, depth=0.5)
+    for v in res['verts']: v.co = Matrix.Rotation(math.radians(-90), 3, 'Y') @ v.co + Vector((-0.6, 0, 2.48))
+    for f in {f for v in res['verts'] for f in v.link_faces}: f.material_index = 2
+    for sy in (-1, 1):
+        res = bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=0.035, radius2=0.02, depth=1.1)
+        for v in res['verts']: v.co = Matrix.Rotation(math.radians(sy * 55), 3, 'X') @ v.co + Vector((0, sy * 0.85, 2.05))
+        for f in {f for v in res['verts'] for f in v.link_faces}: f.material_index = 3
+    if variant == 1:     # hat
+        for rr_, hh, zz in ((0.42, 0.06, 2.82), (0.27, 0.45, 3.05)):
+            res = bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=rr_, radius2=rr_, depth=hh)
+            for v in res['verts']: v.co += Vector((0, 0, zz))
+            for f in {f for v in res['verts'] for f in v.link_faces}: f.material_index = 1
+    if variant == 2:     # scarf
+        res = bmesh.ops.create_cone(bm, cap_ends=True, segments=16, radius1=0.47, radius2=0.42, depth=0.2)
+        for v in res['verts']: v.co += Vector((0, 0, 2.15))
+        for f in {f for v in res['verts'] for f in v.link_faces}: f.material_index = 4
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    for p in me.polygons: p.use_smooth = True
+    for m_ in (M['snow'], M['coal'], M['carrot'], M['stick'], M['red']): me.materials.append(m_)
+    return me
+SNOWMEN = []
+# picket fences along the yards
+for side in (1, -1):
+    bm = bmesh.new()
+    for k in range(300):
+        x = -78 + k * 0.52
+        if side == 1 and abs(x - mx) < 1.3: continue      # gate in front of her house
+        res = bmesh.ops.create_cube(bm, size=1.0)
+        for v in res['verts']: v.co.x *= 0.09; v.co.y *= 0.06; v.co.z *= 0.9; v.co += Vector((x, side * 5.9, 0.45))
+    for zz in (0.3, 0.7):
+        res = bmesh.ops.create_cube(bm, size=1.0)
+        for v in res['verts']: v.co.x *= 156; v.co.y *= 0.05; v.co.z *= 0.08; v.co += Vector((0, side * 5.95, zz))
+    mesh_from_bm(f'fence{side}', bm, M['trim'])
+
+# ------------------------------------------------------------------ the red moon (no fog on it) + a few bats that the rig flaps around
+ball('moon', 34, (120, -900, 330), M['moon'], seg=48)
+def bat_mesh(name):
+    bm = bmesh.new()
+    wing = [(0, 0), (0.25, 0.08), (0.55, 0.12), (0.8, 0.05), (0.7, -0.05), (0.55, 0.0), (0.42, -0.08), (0.3, -0.02), (0.15, -0.1), (0.0, -0.06)]
+    for sx in (1, -1):
+        vs = [bm.verts.new((x * sx, y, 0)) for x, y in wing]
+        if sx < 0: vs = vs[::-1]
+        bm.faces.new(vs)
+    res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.08)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); me.materials.append(M['gcoat']); return me
+BATM = bat_mesh('bat')
+for i in range(14):
+    o = bpy.data.objects.new(f'bat{i}', BATM); link(o); o.location = (0, 0, -100)

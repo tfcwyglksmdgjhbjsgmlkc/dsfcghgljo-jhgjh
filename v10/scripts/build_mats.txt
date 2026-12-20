@@ -1,0 +1,120 @@
+M = {}
+def noise_bump(nt, p, scale, strength, col1=None, col2=None, det=6):
+    N = nt.nodes; L = nt.links; tc = N.new('ShaderNodeTexCoord')
+    n = N.new('ShaderNodeTexNoise'); n.inputs['Scale'].default_value = scale; n.inputs['Detail'].default_value = det
+    L.new(tc.outputs['Object'], n.inputs['Vector'])
+    bp = N.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = strength
+    L.new(n.outputs['Fac'], bp.inputs['Height']); L.new(bp.outputs['Normal'], p.inputs['Normal'])
+    if col1 is not None:
+        r = N.new('ShaderNodeValToRGB'); r.color_ramp.elements[0].color = (*col1, 1); r.color_ramp.elements[1].color = (*col2, 1)
+        L.new(n.outputs['Fac'], r.inputs['Fac']); L.new(r.outputs['Color'], p.inputs['Base Color'])
+    return n
+def snow_b(nt, p):
+    noise_bump(nt, p, 1.3, 0.25, (0.80, 0.85, 0.94), (0.93, 0.95, 1.0))
+    p.inputs['Roughness'].default_value = 0.55
+    p.inputs['Specular IOR Level'].default_value = 0.35
+M['snow'] = node_mat('snow', snow_b)
+M['snowbig'] = node_mat('grass', lambda nt, p: (noise_bump(nt, p, 0.5, 0.5, (0.035, 0.06, 0.03), (0.08, 0.12, 0.05)), p.inputs['Roughness'].__setattr__('default_value', 0.9)))
+def wood_b(col, scale=3.0):
+    def b(nt, p):
+        N = nt.nodes; L = nt.links; tc = N.new('ShaderNodeTexCoord')
+        w_ = N.new('ShaderNodeTexWave'); w_.inputs['Scale'].default_value = scale; w_.inputs['Distortion'].default_value = 3
+        L.new(tc.outputs['Object'], w_.inputs['Vector'])
+        mr = N.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value = 0.75; L.new(w_.outputs['Fac'], mr.inputs['Value'])
+        mx = N.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.blend_type = 'MULTIPLY'; mx.inputs['Factor'].default_value = 1
+        mx.inputs[6].default_value = (*col, 1); L.new(mr.outputs['Result'], mx.inputs[7]); L.new(mx.outputs[2], p.inputs['Base Color'])
+        p.inputs['Roughness'].default_value = 0.6
+    return b
+M['wood'] = node_mat('wood', wood_b((0.42, 0.25, 0.12)))
+M['floor'] = node_mat('floor', wood_b((0.55, 0.33, 0.16), 1.2))
+WALLS = [mat(f'wall{i}', c, 0.8) for i, c in enumerate([
+    (0.50, 0.66, 0.80), (0.86, 0.58, 0.58), (0.92, 0.80, 0.48), (0.62, 0.80, 0.68), (0.90, 0.86, 0.76), (0.72, 0.62, 0.84), (0.86, 0.66, 0.44)])]
+ROOFS = [mat(f'roof{i}', c, 0.7) for i, c in enumerate([(0.42, 0.12, 0.10), (0.20, 0.22, 0.30), (0.30, 0.20, 0.14), (0.16, 0.32, 0.28)])]
+M['trim'] = mat('trim', (0.95, 0.95, 0.92), 0.5)
+M['door'] = mat('door', (0.45, 0.10, 0.08), 0.5)
+M['door2'] = mat('door2', (0.12, 0.30, 0.22), 0.5)
+WINM = [mat(f'window{g}', (0.04, 0.05, 0.08), 0.1, night_emit=((1.0, 0.64, 0.30), 5.0), group=f'NG{g}') for g in range(4)]
+BULBM = [mat(f'bulb{g}', (1.0, 0.85, 0.6), 0.3, night_emit=((1.0, 0.70, 0.36), 40.0), group=f'NG{g}') for g in range(4)]
+M['bulbtree_r'] = mat('bulbtree_r', (1, 0.2, 0.2), 0.3, night_emit=((1.0, 0.15, 0.1), 40.0), group='NTree')
+M['bulbtree_b'] = mat('bulbtree_b', (0.3, 0.4, 1), 0.3, night_emit=((0.25, 0.45, 1.0), 40.0), group='NTree')
+M['bulbtree_y'] = mat('bulbtree_y', (1, 0.8, 0.3), 0.3, night_emit=((1.0, 0.72, 0.25), 40.0), group='NTree')
+M['star'] = mat('star', (1, 0.8, 0.3), 0.3, night_emit=((1.0, 0.75, 0.3), 30.0), group='NTree', metal=0.5)
+M['lampglass'] = mat('lampglass', (1, 0.8, 0.5), 0.3, night_emit=((1.0, 0.7, 0.35), 25.0))
+M['iron'] = mat('iron', (0.03, 0.03, 0.035), 0.45, metal=0.6)
+M['pine'] = mat('pine', (0.03, 0.12, 0.07), 0.9)
+M['pine2'] = mat('pine2', (0.05, 0.16, 0.08), 0.9)
+M['trunk'] = mat('trunk', (0.15, 0.09, 0.05), 0.9)
+M['coal'] = mat('coal', (0.01, 0.01, 0.012), 0.35)
+M['carrot'] = mat('carrot', (0.95, 0.38, 0.05), 0.5)
+M['stick'] = mat('stick', (0.20, 0.12, 0.06), 0.9)
+M['wreath'] = mat('wreath', (0.04, 0.22, 0.08), 0.8)
+M['red'] = mat('red', (0.75, 0.04, 0.05), 0.5)
+M['mountain'] = node_mat('mountain', lambda nt, p: noise_bump(nt, p, 0.004, 0.6, (0.05, 0.055, 0.07), (0.12, 0.12, 0.15)))
+M['flake'] = mat('flake', (1, 1, 1), 0.5, emit=(0.85, 0.9, 1.0), estr=0.6)
+# giant
+def skin_b(nt, p):
+    noise_bump(nt, p, 0.35, 0.3, (0.66, 0.68, 0.72), (0.84, 0.85, 0.88))
+    p.inputs['Roughness'].default_value = 0.55
+    p.inputs['Subsurface Weight'].default_value = 0.0
+M['gskin'] = node_mat('gskin', skin_b)
+M['gsocket'] = mat('gsocket', (0.20, 0.17, 0.24), 0.8)
+M['gmouth'] = mat('gmouth', (0.02, 0.01, 0.012), 0.8)
+M['gteeth'] = mat('gteeth', (0.85, 0.80, 0.62), 0.35)
+M['gbrow'] = mat('gbrow', (0.02, 0.02, 0.025), 0.6)
+M['gnail'] = mat('gnail', (0.015, 0.015, 0.02), 0.25)
+M['gcoat'] = mat('gcoat', (0.012, 0.012, 0.018), 0.6)
+M['gred'] = mat('gred', (0.42, 0.01, 0.025), 0.45)
+M['gcap1'] = mat('gcap1', (0.08, 0.12, 0.35), 0.8)
+M['gcap2'] = mat('gcap2', (0.85, 0.85, 0.82), 0.8)
+M['ghair'] = mat('ghair', (0.012, 0.012, 0.016), 0.3)
+def eye_b(nt, p):
+    # eyeball: white, pale blue-grey iris with a dark ring and a small black pupil, facing the object's -Y axis
+    N = nt.nodes; L = nt.links; tc = N.new('ShaderNodeTexCoord')
+    sp = N.new('ShaderNodeSeparateXYZ'); L.new(tc.outputs['Object'], sp.inputs[0])
+    # radial distance from the -Y axis on the front: r = sqrt(x^2+z^2) (unit sphere)
+    x2 = N.new('ShaderNodeMath'); x2.operation = 'MULTIPLY'; L.new(sp.outputs['X'], x2.inputs[0]); L.new(sp.outputs['X'], x2.inputs[1])
+    z2 = N.new('ShaderNodeMath'); z2.operation = 'MULTIPLY'; L.new(sp.outputs['Z'], z2.inputs[0]); L.new(sp.outputs['Z'], z2.inputs[1])
+    ad = N.new('ShaderNodeMath'); ad.operation = 'ADD'; L.new(x2.outputs[0], ad.inputs[0]); L.new(z2.outputs[0], ad.inputs[1])
+    sq = N.new('ShaderNodeMath'); sq.operation = 'SQRT'; L.new(ad.outputs[0], sq.inputs[0])
+    back = N.new('ShaderNodeMath'); back.operation = 'GREATER_THAN'; back.inputs[1].default_value = 0.0; L.new(sp.outputs['Y'], back.inputs[0])
+    nr = N.new('ShaderNodeMath'); nr.operation = 'MULTIPLY'; nr.inputs[1].default_value = 1.0 / (0.185 * HS); L.new(sq.outputs[0], nr.inputs[0])
+    rr = N.new('ShaderNodeMath'); rr.operation = 'MAXIMUM'; L.new(nr.outputs[0], rr.inputs[0]); L.new(back.outputs[0], rr.inputs[1])
+    cr = N.new('ShaderNodeValToRGB'); E_ = cr.color_ramp.elements; cr.color_ramp.interpolation = 'LINEAR'
+    E_[0].position = 0.0; E_[0].color = (0.005, 0.005, 0.008, 1)
+    E_[1].position = 0.15; E_[1].color = (0.005, 0.005, 0.008, 1)
+    for pos, c in ((0.17, (0.25, 0.0, 0.0)), (0.36, (0.62, 0.01, 0.01)), (0.40, (0.06, 0.0, 0.0)), (0.44, (0.88, 0.80, 0.74)), (1.0, (0.80, 0.62, 0.58))):
+        e = E_.new(pos); e.color = (*c, 1)
+    L.new(rr.outputs[0], cr.inputs['Fac']); L.new(cr.outputs['Color'], p.inputs['Base Color'])
+    ce = N.new('ShaderNodeValToRGB'); E2 = ce.color_ramp.elements; ce.color_ramp.interpolation = 'LINEAR'   # glow: the red iris only
+    E2[0].position = 0.0; E2[0].color = (0, 0, 0, 1); E2[1].position = 0.16; E2[1].color = (0, 0, 0, 1)
+    for pos, c in ((0.18, (1.0, 0.0, 0.0)), (0.36, (1.0, 0.03, 0.0)), (0.40, (0, 0, 0)), (1.0, (0, 0, 0))):
+        e = E2.new(pos); e.color = (*c, 1)
+    L.new(rr.outputs[0], ce.inputs['Fac']); L.new(ce.outputs['Color'], p.inputs['Emission Color'])
+    p.inputs['Roughness'].default_value = 0.08; p.inputs['Coat Weight'].default_value = 0.6
+    p.name = 'EYEBSDF'
+M['geye'] = node_mat('geye', eye_b)
+def imgmat(name, path, rough=0.7, box_proj=False, scale=1.0):
+    def b(nt, p):
+        t = nt.nodes.new('ShaderNodeTexImage'); t.image = bpy.data.images.load(path)
+        if box_proj:
+            t.projection = 'BOX'; t.projection_blend = 0.1
+            tc = nt.nodes.new('ShaderNodeTexCoord'); mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (scale, scale, scale)
+            nt.links.new(tc.outputs['Object'], mp.inputs['Vector']); nt.links.new(mp.outputs['Vector'], t.inputs['Vector'])
+        nt.links.new(t.outputs['Color'], p.inputs['Base Color']); p.inputs['Roughness'].default_value = rough
+    return node_mat(name, b)
+M['wallpaper'] = imgmat('wallpaper', f'{TEX}/wallpaper.png', 0.8, True, 0.45)
+M['quilt'] = imgmat('quilt', f'{TEX}/quilt.png', 0.9, True, 0.5)
+M['stripe'] = imgmat('stripe', f'{TEX}/stripe.png', 0.8, True, 1.6)
+M['sheet'] = mat('sheet', (0.92, 0.9, 0.86), 0.8)
+M['lampshade'] = mat('lampshade', (1.0, 0.85, 0.6), 0.6, night_emit=((1.0, 0.6, 0.3), 3.0), group='NRoom')
+M['ceiling'] = mat('ceiling', (0.78, 0.70, 0.58), 0.8)
+M['glass'] = mat('glass', (0.7, 0.8, 0.9), 0.02)
+M['glass'].node_tree.nodes['Principled BSDF'].inputs['Transmission Weight'].default_value = 1.0
+# the moon: no fog on it, so it shows through the haze
+M['moon'] = bpy.data.materials.new('moon'); M['moon'].use_nodes = True
+_mn = M['moon'].node_tree.nodes; _mo = _mn['Material Output']; _me = _mn.new('ShaderNodeEmission'); _me.inputs['Color'].default_value = (1.0, 0.07, 0.02, 1); _me.inputs['Strength'].default_value = 0.9
+M['moon'].node_tree.links.new(_me.outputs[0], _mo.inputs['Surface'])
+M['shadow'] = mat('shadow', (0.0, 0.0, 0.0), 1.0)
+_sp = M['shadow'].node_tree.nodes['Principled BSDF']; _sp.inputs['Alpha'].default_value = 0.8
+M['redglow'] = mat('redglow', (1, 0.1, 0.05), 0.4, emit=(1.0, 0.04, 0.02), estr=7.0)
+M['fang'] = mat('fang', (0.97, 0.96, 0.92), 0.3)

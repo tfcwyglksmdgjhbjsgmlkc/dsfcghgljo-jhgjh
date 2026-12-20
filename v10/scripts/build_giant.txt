@@ -1,0 +1,335 @@
+
+# ================================================================== the giant (our own design: long pale face, huge round eyes,
+# wide toothy grin, long striped night-cap, long white fingers)
+def metaball_object(name, elems, res=0.25, thresh=0.6):
+    mb = bpy.data.metaballs.new(name); mb.resolution = res; mb.render_resolution = res; mb.threshold = thresh
+    for e in elems:
+        el = mb.elements.new(type=e.get('type', 'BALL'))
+        el.co = e['co']; el.radius = e['r']
+        if 'size' in e: el.size_x, el.size_y, el.size_z = e['size']
+        el.use_negative = e.get('neg', False); el.stiffness = e.get('stiff', 2.0)
+    ob = bpy.data.objects.new(name, mb); SCOL.objects.link(ob)
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg))
+    bpy.data.objects.remove(ob); bpy.data.metaballs.remove(mb)
+    out = bpy.data.objects.new(name, me); SCOL.objects.link(out)
+    for p in me.polygons: p.use_smooth = True
+    return out
+def chain(points, radii, step=0.3):
+    els = []
+    for i in range(len(points) - 1):
+        a = Vector(points[i]); b = Vector(points[i + 1]); n = max(2, int((b - a).length / step))
+        for k in range(n):
+            t = k / n; els.append(dict(co=a.lerp(b, t), r=radii[i] + (radii[i + 1] - radii[i]) * t))
+    els.append(dict(co=Vector(points[-1]), r=radii[-1]))
+    return els
+
+HEADP = empty('head_pivot', HEAD)          # the whole giant above the waist hangs off this (rig moves / tilts it)
+bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=5 if QUICK else 6, radius=1.0)
+V = np.array([v.co[:] for v in bm.verts]); D = V / np.linalg.norm(V, axis=1)[:, None]
+x, y, z = D[:, 0], D[:, 1], D[:, 2]
+front = np.clip(-y, 0, 1)
+def gdir(cx, cy, cz, w):
+    c = np.array([cx, cy, cz]); c = c / np.linalg.norm(c)
+    return np.exp(-(np.arccos(np.clip(D @ c, -1, 1)) / w) ** 2)
+EYE_D = [(sx * 0.36, -0.88, 0.16) for sx in (-1, 1)]
+r = np.ones(len(D))
+for (ex, ey, ez) in EYE_D:
+    r -= 0.13 * gdir(ex, ey, ez, 0.22)                     # eye sockets
+    r -= 0.07 * gdir(ex * 1.15, -0.8, -0.28, 0.2)          # hollow cheeks
+    r += 0.05 * gdir(ex * 1.4, -0.72, -0.02, 0.16)         # cheekbones
+r += 0.06 * np.exp(-((z - 0.42) / 0.08) ** 2) * front ** 2 * (np.abs(x) < 0.7)     # brow ridge
+nose = np.exp(-(x / 0.075) ** 2) * np.clip((0.3 - z) / 0.42, 0, 1) * np.clip((z + 0.14) / 0.1, 0, 1) * front ** 4
+r += 0.20 * nose                                           # long pointy nose
+r += 0.05 * gdir(0, -0.6, -0.85, 0.2)                      # pointy chin
+P = D * r[:, None]
+P[:, 0] *= 0.70 * (1 - 0.25 * np.clip(-z, 0, 1))           # long, narrow jaw
+P[:, 1] *= 0.78; P[:, 2] *= 1.42
+for v, p in zip(bm.verts, P): v.co = Vector(p * HS)
+hl_front = 0.48 - 0.17 * np.exp(-(x / 0.11) ** 2) + 0.12 * np.abs(x) - 0.35 * np.clip(np.abs(x) - 0.55, 0, 1)
+bl = np.clip((y + 0.3) / 0.6, 0, 1)
+hmask = z > hl_front * (1 - bl) + (-0.42) * bl
+hbm = bm.copy()
+hbm.verts.ensure_lookup_table()
+kill = [hbm.verts[i] for i in range(len(hbm.verts)) if not hmask[i]]
+bmesh.ops.delete(hbm, geom=kill, context='VERTS')
+for v in hbm.verts: v.co = v.co * 1.03
+head = mesh_from_bm('ghead', bm, M['gskin'], HEADP, smooth=True)
+hair = mesh_from_bm('g_hairshell', hbm, M['ghair'], HEADP, smooth=True)
+hs_ = hair.modifiers.new('sol', 'SOLIDIFY'); hs_.thickness = 0.04 * HS; hs_.offset = 1.0
+bpy.context.view_layer.update()
+_bm = bmesh.new(); _bm.from_mesh(head.data); HBVH = BVHTree.FromBMesh(_bm); _bm.free()
+def surf(xx, zz, off=0.0):
+    """point on the face (head-local) in front of (xx, zz), pushed out by off"""
+    hit = HBVH.ray_cast(Vector((xx, -3 * HS, zz)), Vector((0, 1, 0)))
+    if hit[0] is None: return Vector((xx, -0.5 * HS, zz))
+    return hit[0] + hit[1] * off
+# --- painted-on decals that hug the face; shape keys give expressions
+def decal(name, fn, nu, nv, states, m, off, parent=HEADP, skip=None):
+    """fn(u, v, state) -> (x, z) in head-local coords; u,v in 0..1. states: list of names, first is the basis"""
+    bm = bmesh.new(); vs = []
+    for j in range(nv + 1):
+        for i in range(nu + 1):
+            xx, zz = fn(i / nu, j / nv, states[0]); vs.append(bm.verts.new(surf(xx, zz, off)))
+    for j in range(nv):
+        for i in range(nu):
+            if skip and skip(i, nu): continue
+            a = j * (nu + 1) + i; bm.faces.new((vs[a], vs[a + 1], vs[a + nu + 2], vs[a + nu + 1]))
+    ob = mesh_from_bm(name, bm, m, parent, smooth=True)
+    if len(states) > 1:
+        ob.shape_key_add(name='Basis')
+        for st in states[1:]:
+            k = ob.shape_key_add(name=st)
+            for j in range(nv + 1):
+                for i in range(nu + 1):
+                    xx, zz = fn(i / nu, j / nv, st); k.data[j * (nu + 1) + i].co = surf(xx, zz, off)
+    return ob
+# mouth: a wide crescent grin. states: grin (basis), open (talking), flat (no smile), wide (huge open grin)
+MZ = -0.46 * 1.42 * HS; MW = 0.58 * 0.70 * HS
+def mouth_edges(u, st):
+    s = 2 * u - 1
+    curve = {'grin': 0.13, 'open': 0.10, 'flat': 0.0, 'wide': 0.17}[st] * HS
+    gap = {'grin': 0.14, 'open': 0.22, 'flat': 0.014, 'wide': 0.26}[st] * HS
+    w = {'grin': 1.0, 'open': 0.78, 'flat': 0.75, 'wide': 1.12}[st]
+    zc = MZ + curve * s * s
+    h = gap * (1 - s * s) ** 0.55 + 0.004 * HS
+    return s * MW * w, zc + 0.25 * h, zc - 0.75 * h
+MST = ['grin', 'open', 'flat', 'wide']
+def mouth_fn(u, v, st):
+    x_, top, bot = mouth_edges(u, st); return x_, top + (bot - top) * v
+decal('gm_mouth', mouth_fn, 40, 4, MST, M['gmouth'], 0.05)
+NT = 15
+def teeth_fn(row):
+    def f(u, v, st):
+        k = min(int(u * NT), NT - 1); fu = u * NT - k                # which tooth, and where across it
+        fu = 0.17 + 0.66 * min(1.0, max(0.0, (fu - 0.17) / 0.66))   # leave a gap between teeth
+        uu = (k + fu) / NT
+        x_, top, bot = mouth_edges(uu, st); gap = top - bot
+        if row == 0: z0, z1 = top, top - 0.20 * gap
+        else: z0, z1 = bot + 0.16 * gap, bot
+        return x_, z0 + (z1 - z0) * v
+    return f
+TSKIP = lambda i, nu: i % 6 == 5     # the quad that spans the gap to the next tooth
+decal('gm_teethu', teeth_fn(0), NT * 6, 2, MST, M['gteeth'], 0.09, skip=TSKIP)
+decal('gm_teethl', teeth_fn(1), NT * 6, 2, MST, M['gteeth'], 0.09, skip=TSKIP)
+def fang_fn(k):
+    def f(u, v, st):
+        uc = (k + 0.5) / NT; uu = (k - 0.1 + 1.2 * u) / NT
+        x_, top, bot = mouth_edges(uu, st); xc, topc, botc = mouth_edges(uc, st)
+        ln = max(0.95 * (top - bot), 0.17 * HS)
+        return x_ + (xc - x_) * v ** 0.8, top - ln * v
+    return f
+for k in (3, NT - 4):
+    decal(f'gm_fang{k}', fang_fn(k), 6, 6, MST, M['gteeth'], 0.12)
+# brows (thin, high, sharply arched). states: calm (basis), up (surprised), down (angry)
+for sx in (-1, 1):
+    ex = EYE_D[0 if sx < 0 else 1][0] * 0.70 * HS * 0.97
+    def brow_fn(u, v, st, sx=sx, ex=ex):
+        s = 2 * u - 1; lift = {'calm': 0.0, 'up': 0.09, 'down': -0.03}[st] * HS
+        tilt = {'calm': 0.04, 'up': 0.02, 'down': -0.09}[st] * HS        # inner end down = angry
+        zc = 0.40 * 1.42 * HS + lift + 0.05 * HS * (1 - s * s) + tilt * (s * sx * -1)
+        th = 0.028 * HS * (1 - 0.6 * s * s)
+        return ex + s * 0.22 * HS, zc + th * (v - 0.5)
+    decal(f'gm_brow{sx}', brow_fn, 24, 2, ['calm', 'up', 'down'], M['gbrow'], 0.06)
+# eyes: big round pale balls with a dark ring, set into the sockets. The pupil/iris look out along -Y of the eye object
+EYES = []
+for sx, (ex, ey, ez) in zip((-1, 1), EYE_D):
+    c = surf(ex * 0.70 * HS * 0.97, ez * 1.42 * HS, 0.0)
+    rim_ = ball(f'g_eyerim{sx}', 0.2 * HS, (0, 0, 0), M['gsocket'], HEADP, scale=(1, 0.55, 1.08), seg=40)
+    rim_.location = c + Vector((0, 0.035 * HS, 0)); rim_.scale = (1.12, 0.5, 1.2)
+    ep = empty(f'g_eyep{sx}', c + Vector((0, 0.05 * HS, 0)), HEADP)
+    e = ball(f'g_eye{sx}', 0.185 * HS, (0, 0, 0), M['geye'], ep, seg=48)
+    lid = ball(f'g_lid{sx}', 0.195 * HS, (0, 0, 0), M['gskin'], ep, scale=(1, 1, 0.02), seg=40)   # blink lid, scaled in z by the rig
+    lid.location = (0, 0, 0)
+    EYES.append(ep.name)
+# ears
+for sx in (-1, 1):
+    e_ = ball(f'g_ear{sx}', 0.17 * HS, (sx * 0.71 * HS, 0.08 * HS, 0.22 * HS), M['gskin'], HEADP, scale=(0.3, 0.75, 1.9), seg=24)
+    e_.rotation_euler = (math.radians(-28), sx * 0.45, 0)
+# high vampire collar: black outside, blood red inside, standing up behind the head
+bm = bmesh.new(); NA, NZ = 28, 10; vs = []
+for j in range(NZ + 1):
+    zz = -1.45 + 2.25 * j / NZ; flare = 1.0 + 0.55 * (j / NZ) ** 1.6
+    for i in range(NA + 1):
+        a = math.radians(-118 + 236 * i / NA)
+        rr = 0.78 * HS * flare
+        vs.append(bm.verts.new((math.sin(a) * rr, 0.25 * HS + math.cos(a) * rr * 0.85, zz * HS)))
+for j in range(NZ):
+    for i in range(NA):
+        a = j * (NA + 1) + i; bm.faces.new((vs[a], vs[a + 1], vs[a + NA + 2], vs[a + NA + 1]))
+col_ = mesh_from_bm('g_vcollar', bm, M['gred'], HEADP, smooth=True)
+col_.data.materials.append(M['gcoat'])
+so_ = col_.modifiers.new('sol', 'SOLIDIFY'); so_.thickness = 0.05 * HS; so_.material_offset = 1; so_.material_offset_rim = 1
+# neck, collar, shoulders and coat (one dark mass going down behind the houses)
+body_els = chain([(0, 0.15 * HS, -1.15 * HS), (0, 0.3 * HS, -1.6 * HS)], [0.32 * HS, 0.40 * HS], 0.6)
+for sx in (-1, 1):
+    body_els += chain([(0, 0.4 * HS, -1.9 * HS), (sx * 1.0 * HS, 0.5 * HS, -2.1 * HS), (sx * 1.6 * HS, 0.55 * HS, -2.8 * HS)], [0.7 * HS, 0.75 * HS, 0.65 * HS], 1.2)
+body_els += chain([(0, 0.5 * HS, -2.0 * HS), (0, 0.6 * HS, -3.4 * HS)], [0.9 * HS, 1.0 * HS], 1.2)
+body = metaball_object('g_body', body_els, 0.6 if QUICK else 0.4)
+body.parent = HEADP; body.location = (0, 0, 0)
+body.data.materials.append(M['gcoat'])
+cyl('g_neck', 0.30 * HS, 0.9 * HS, (0, 0.18 * HS, -1.05 * HS), M['gskin'], 32, HEADP)
+coll = cyl('g_collar', 0.62 * HS, 0.25 * HS, (0, 0.2 * HS, -1.45 * HS), M['gcoat'], 40, HEADP, r2=0.42 * HS)
+# ------------------------------------------------------------------ the pointing hand (origin = index fingertip, finger points along -Y)
+hand_els = []
+FL = 6.0; FR = 0.5       # index finger length and radius (metres)
+hand_els += chain([(0, FL, 0), (0, FL * 0.62, 0.05), (0, FL * 0.3, 0.02), (0, 0.25, 0)], [FR * 1.1, FR, FR * 0.92, FR * 0.82], 0.2)
+for j, yy in enumerate((FL * 0.62, FL * 0.3)): hand_els.append(dict(co=Vector((0, yy, 0.06)), r=FR * 1.08))   # knuckles
+hand_els.append(dict(type='ELLIPSOID', co=Vector((-1.0, FL + 1.6, -0.3)), r=1.0, size=(1.9, 2.2, 0.75)))       # palm
+for k, (dx, cl) in enumerate(((-0.95, 1.0), (-1.85, 0.95), (-2.6, 0.8))):                                       # curled fingers
+    hand_els += chain([(dx, FL + 0.4, 0), (dx, FL - 0.9, -0.5), (dx, FL - 1.0, -1.5 * cl), (dx, FL + 0.1, -1.9 * cl)], [FR, FR * 0.95, FR * 0.9, FR * 0.85], 0.2)
+hand_els += chain([(0.6, FL + 1.8, -0.4), (1.3, FL + 0.6, -0.6), (1.1, FL - 0.4, -1.0)], [FR * 1.2, FR, FR * 0.9], 0.2)      # thumb
+hand_els += chain([(-1.0, FL + 3.2, -0.3), (-1.0, FL + 6.0, -0.6)], [1.05, 1.15], 0.4)                                        # wrist
+HAND = empty('g_hand')
+hm = metaball_object('g_handm', hand_els, 0.16 if QUICK else 0.1)
+hm.parent = HAND; hm.data.materials.append(M['gskin'])
+nail = ball('g_nail', FR * 0.95, (0, 0.25, 0.24), M['gnail'], HAND, scale=(0.8, 1.6, 0.3), seg=24)
+sl = cyl('g_sleeve', 1.5, 30, (-1.0, FL + 20.5, -0.8), M['gcoat'], 32, HAND, rot=(math.pi / 2, 0, 0), r2=1.9)
+cuff = cyl('g_cuff', 1.6, 0.8, (-1.0, FL + 5.6, -0.65), M['gred'], 32, HAND, rot=(math.pi / 2, 0, 0))
+HAND.location = (0, 60, -40)
+
+# ================================================================== characters (Roblox style, painted toy faces as in v8)
+CH_M = {}
+def cm(name, col, rough=0.7):
+    if name not in CH_M: CH_M[name] = mat('c_' + name, col, rough)
+    return CH_M[name]
+SKIN = cm('skin', (0.98, 0.70, 0.48), 0.55); BLACK = cm('black', (0.01, 0.01, 0.012), 0.3)
+MOUTH = cm('mouth', (0.12, 0.03, 0.03), 0.5); SHOE = cm('shoe', (0.16, 0.10, 0.07))
+HEAD_R = 0.36
+EYEW = mat('eyewhite', (0.92, 0.92, 0.90), 0.35); BROW = cm('brow', (0.06, 0.035, 0.025), 0.6)
+TEETH = mat('teeth', (0.95, 0.94, 0.9), 0.35); TONGUE = cm('tongue', (0.75, 0.22, 0.25), 0.5)
+def face_x(y, off=0.0):
+    return math.sqrt(max(HEAD_R ** 2 - y * y, 0.0)) + off
+def face_parts(name, neck, hc):
+    for side in (1, -1):
+        y = side * 0.13
+        e = empty(name + f'_eyep{side}', (face_x(y), y, hc + 0.05), neck); e.rotation_euler = (0, 0, math.atan2(y, face_x(y)))
+        ball(name + f'_eyeo{side}', 1.0, (0.004, 0, 0), BLACK, e, scale=(0.006, 0.085, 0.095), seg=24)
+        ball(name + f'_eyew{side}', 1.0, (0.008, 0, 0), EYEW, e, scale=(0.006, 0.075, 0.085), seg=24)
+        ball(name + f'_eye{side}', 1.0, (0.012, 0, 0), BLACK, e, scale=(0.006, 0.034, 0.058), seg=20)
+        by = side * 0.13
+        b = empty(name + f'_browp{side}', (face_x(by, 0.004), by, hc + 0.17), neck); b.rotation_euler = (0, 0, math.atan2(by, face_x(by)))
+        box(name + f'_brow{side}', (0.012, 0.11, 0.024), (0, 0, 0), BROW, b, bevel=0.008)
+    cu = bpy.data.curves.new(name + '_smilec', 'CURVE'); cu.dimensions = '3D'
+    cu.bevel_depth = 0.011; cu.bevel_resolution = 2
+    sp = cu.splines.new('POLY'); n = 9; sp.points.add(n - 1)
+    for i in range(n):
+        y = -0.085 + 0.17 * i / (n - 1)
+        sp.points[i].co = (face_x(y, 0.006), y, hc - 0.13 + 0.028 * (y / 0.085) ** 2, 1)
+    so = bpy.data.objects.new(name + '_smile', cu); so.data.materials.append(BLACK); link(so, neck)
+    mo = empty(name + '_mouthp', (face_x(0, 0.0), 0, hc - 0.135), neck)
+    ball(name + '_mouth', 1.0, (0.006, 0, 0), MOUTH, mo, scale=(0.006, 0.10, 0.07), seg=24)
+    box(name + '_teeth', (0.006, 0.13, 0.024), (0.011, 0, 0.045), TEETH, mo)
+    ball(name + '_tongue', 1.0, (0.01, 0, -0.036), TONGUE, mo, scale=(0.004, 0.06, 0.026), seg=16)
+    for side in (1, -1):
+        fy_ = side * 0.06
+        fp = empty(name + f'_fangp{side}', (face_x(fy_, 0.008), fy_, hc - 0.115), neck); fp.rotation_euler = (0, 0, math.atan2(fy_, face_x(fy_)))
+        cyl(name + f'_fang{side}', 0.018, 0.075, (0, 0, -0.03), M['fang'], 6, fp, r2=0.002)
+        ball(name + f'_eyered{side}', 1.0, (0.016, 0, 0), M['redglow'], bpy.data.objects[name + f'_eyep{side}'], scale=(0.006, 0.03, 0.03), seg=16)
+        box(name + f'_tear{side}', (0.01, 0.028, 0.16), (0.014, 0, -0.12), cm('tear', (0.55, 0.8, 1.0), 0.05), bpy.data.objects[name + f'_eyep{side}'], bevel=0.004)
+def make_char(name, shirt, pants, hair, style, scale=1.0):
+    root = empty(name)
+    hip = empty(name + '_hip', (0, 0, 0.9), root)
+    box(name + '_torso', (0.48, 0.92, 0.9), (0, 0, 0.45), shirt, hip, bevel=0.04)
+    for side in (1, -1):
+        lp = empty(name + f'_legp{side}', (0, side * 0.23, 0.9), root)
+        box(name + f'_leg{side}', (0.44, 0.44, 0.86), (0, 0, -0.43), pants, lp, bevel=0.035)
+        box(name + f'_shoe{side}', (0.5, 0.46, 0.16), (0.03, 0, -0.80), SHOE, lp, bevel=0.03)
+        ap = empty(name + f'_armp{side}', (0, side * 0.68, 0.82), hip)
+        box(name + f'_arm{side}', (0.42, 0.42, 0.86), (0, 0, -0.38), shirt, ap, bevel=0.035)
+        box(name + f'_hand{side}', (0.40, 0.40, 0.2), (0, 0, -0.74), SKIN if style != 'mia' else cm('mitten', (0.95, 0.35, 0.55)), ap, bevel=0.03)
+    neck = empty(name + '_neck', (0, 0, 0.92), hip)
+    hc = 0.36
+    hd = cyl(name + '_head', HEAD_R, 0.68, (0, 0, hc), SKIN, verts=40, parent=neck)
+    bv = hd.modifiers.new('bev', 'BEVEL'); bv.width = 0.09; bv.segments = 4; bv.limit_method = 'ANGLE'
+    face_parts(name, neck, hc)
+    if style in ('mia', 'miap'):        # long brown hair with a fringe; pink earmuffs outdoors
+        box(name + '_hair', (0.80, 0.80, 0.18), (-0.02, 0, hc + 0.33), hair, neck, bevel=0.04)
+        box(name + '_fringe', (0.12, 0.80, 0.12), (0.33, 0, hc + 0.29), hair, neck, bevel=0.03)
+        box(name + '_hairb', (0.22, 0.82, 1.05), (-0.33, 0, hc - 0.1), hair, neck, bevel=0.04)
+        for side in (1, -1):
+            box(name + f'_hairs{side}', (0.55, 0.1, 0.62), (-0.06, side * 0.40, hc + 0.03), hair, neck, bevel=0.03)
+        if style == 'mia':
+            for side in (1, -1): ball(name + f'_muff{side}', 0.15, (0, side * 0.46, hc + 0.02), cm('muff', (0.98, 0.45, 0.65)), neck, scale=(1, 0.6, 1))
+            cu = bpy.data.curves.new(name + '_band', 'CURVE'); cu.dimensions = '3D'; cu.bevel_depth = 0.03
+            sp = cu.splines.new('POLY'); sp.points.add(10)
+            for i in range(11):
+                a_ = math.pi * i / 10; sp.points[i].co = (0, -0.46 * math.cos(a_), hc + 0.02 + 0.47 * math.sin(a_), 1)
+            bo = bpy.data.objects.new(name + '_bando', cu); bo.data.materials.append(cm('muff2', (0.9, 0.3, 0.5))); link(bo, neck)
+            box(name + '_scarf', (0.56, 0.96, 0.18), (0, 0, 0.84), cm('scarfp', (0.98, 0.45, 0.65)), hip, bevel=0.04)
+    elif style == 'theop':              # pyjamas, messy hair
+        box(name + '_hair', (0.78, 0.80, 0.24), (-0.02, 0, hc + 0.31), hair, neck, bevel=0.05)
+        box(name + '_hairb', (0.22, 0.80, 0.5), (-0.30, 0, hc + 0.10), hair, neck, bevel=0.04)
+        for k_ in range(3): box(name + f'_tuft{k_}', (0.16, 0.14, 0.12), (0.1 - 0.15 * k_, -0.2 + 0.2 * k_, hc + 0.45), hair, neck, bevel=0.03)
+    elif style == 'theo':               # bobble hat, scarf
+        box(name + '_hairb', (0.22, 0.80, 0.5), (-0.30, 0, hc + 0.10), hair, neck, bevel=0.04)
+        box(name + '_beanie', (0.80, 0.80, 0.30), (-0.01, 0, hc + 0.39), cm('tbeanie', (0.15, 0.55, 0.25)), neck, bevel=0.06)
+        box(name + '_bfold', (0.84, 0.84, 0.12), (-0.01, 0, hc + 0.27), cm('tbeanie2', (0.9, 0.9, 0.85)), neck, bevel=0.03)
+        ball(name + '_pom', 0.15, (-0.05, 0, hc + 0.6), cm('pomr', (0.9, 0.15, 0.15)), neck)
+        box(name + '_scarf', (0.56, 0.96, 0.18), (0, 0, 0.84), cm('scarf', (0.85, 0.12, 0.12)), hip, bevel=0.04)
+    else:                               # folk kids: hair + hat
+        box(name + '_hair', (0.78, 0.78, 0.2), (-0.02, 0, hc + 0.32), hair, neck, bevel=0.04)
+        hc_ = cm(f'hat_{name}', (rnd.uniform(0.1, 0.9), rnd.uniform(0.1, 0.6), rnd.uniform(0.1, 0.9)))
+        box(name + '_beanie', (0.80, 0.80, 0.26), (-0.01, 0, hc + 0.42), hc_, neck, bevel=0.06)
+        ball(name + '_pom', 0.12, (-0.05, 0, hc + 0.6), cm('pom', (0.95, 0.92, 0.85)), neck)
+    root.scale = (scale,) * 3
+    return root
+make_char('miap', M['stripe'], M['stripe'], cm('mhair', (0.32, 0.17, 0.08)), 'miap')
+make_char('theo', cm('tcoat', (0.95, 0.62, 0.12)), cm('tpants', (0.18, 0.18, 0.32)), cm('thair', (0.32, 0.17, 0.08)), 'theo', 0.74)
+make_char('theop', cm('tpj', (0.30, 0.48, 0.85)), cm('tpj', (0.30, 0.48, 0.85)), cm('thair', (0.32, 0.17, 0.08)), 'theop', 0.74)
+# ================================================================== falling snow: one mesh of tiny flakes that the rig keeps around the camera
+bm = bmesh.new(); rf = random.Random(5); FLK = []
+NF = 900 if QUICK else 1600
+for i in range(NF):
+    p = Vector((rf.uniform(-1, 1), rf.uniform(0, 1), rf.uniform(-1, 1))); FLK.append(tuple(p))
+    res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)
+    for v in res['verts']: v.co = v.co * 0.5
+flakes = mesh_from_bm('flakes', bm, M['flake'])
+np.save(os.path.splitext(BLEND)[0] + '_flakes.npy', np.array(FLK))
+# one big flake for the nose shot
+bm = bmesh.new(); vs = []
+for k in range(6):
+    a_ = k * math.pi / 3
+    res = bmesh.ops.create_cube(bm, size=1.0)
+    for v in res['verts']: v.co = Matrix.Rotation(a_, 3, 'Y') @ Vector((v.co.x * 0.006, v.co.y * 0.003, v.co.z * 0.03 + 0.015))
+    for sgn in (-1, 1):
+        res = bmesh.ops.create_cube(bm, size=1.0)
+        for v in res['verts']: v.co = Matrix.Rotation(a_, 3, 'Y') @ (Matrix.Rotation(sgn * 0.7, 3, 'Y') @ Vector((v.co.x * 0.004, v.co.y * 0.003, v.co.z * 0.012)) + Vector((0, 0, 0.02)))
+bigflake = mesh_from_bm('bigflake', bm, M['flake'])
+bigflake.location = (0, 0, -50)
+
+
+# a puff of snow (small balls flying out), placed and scaled by the rig for taps and the sneeze
+bm = bmesh.new(); rp = random.Random(9)
+for i in range(70):
+    d_ = Vector((rp.gauss(0, 1), rp.gauss(0, 1), abs(rp.gauss(0, 1)) * 0.8)).normalized() * rp.uniform(0.3, 1.0)
+    res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=rp.uniform(0.03, 0.08))
+    for v in res['verts']: v.co += d_
+puff = mesh_from_bm('puff', bm, M['snow'], smooth=True); puff.location = (0, 0, -60)
+puff2 = bpy.data.objects.new('puff2', puff.data); link(puff2); puff2.location = (0, 0, -60)
+
+# ------------------------------------------------------------------ camera + render settings
+camd = bpy.data.cameras.new('Cam'); camd.lens = 35; camd.sensor_fit = 'AUTO'; camd.clip_start = 0.02; camd.clip_end = 3000
+camd.dof.use_dof = True; camd.dof.aperture_fstop = 4.0
+camo = bpy.data.objects.new('Cam', camd); link(camo); sc.camera = camo
+r = sc.render; r.engine = 'CYCLES'; r.resolution_x = 360; r.resolution_y = 640; r.resolution_percentage = 100
+r.image_settings.file_format = 'JPEG'; r.image_settings.quality = 92
+cy = sc.cycles; cy.device = 'CPU'; cy.samples = 16; cy.use_denoising = True
+try: cy.denoiser = 'OPENIMAGEDENOISE'
+except Exception: pass
+cy.max_bounces = 4; cy.diffuse_bounces = 2; cy.glossy_bounces = 2; cy.transmission_bounces = 2; cy.transparent_max_bounces = 8
+cy.caustics_reflective = False; cy.caustics_refractive = False; cy.sample_clamp_indirect = 4.0
+cy.use_adaptive_sampling = True
+r.use_persistent_data = True
+try:
+    sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
+except Exception as e:
+    print('look', e)
+for ln_ in ('keylight', 'rimlight', 'room_fill'):      # helper lights never show up as bright discs
+    O_ = bpy.data.objects[ln_]; O_.visible_camera = False; O_.visible_glossy = False; O_.visible_transmission = False
+meta = dict(houses=HOUSES, eyes=EYES, snowmen=SNOWMEN, bed=BED, bed2=BED2)
+json.dump(meta, open(os.path.splitext(BLEND)[0] + '_meta.json', 'w'))
+bpy.ops.file.pack_all()
+bpy.ops.wm.save_as_mainfile(filepath=BLEND, compress=True)
+print('saved', BLEND, len(bpy.data.objects), 'objects')

@@ -1,0 +1,84 @@
+{
+ "out_dir": "v10/voices/fish",
+ "model": "sonic-latest",
+ "lines": [
+  {
+   "id": "N1",
+   "voice": "",
+   "text": "In this town... never open your door after dark.",
+   "speed": "fast"
+  },
+  {
+   "id": "N2",
+   "voice": "",
+   "text": "Every night, a giant vampire walks the streets.",
+   "speed": "fast"
+  },
+  {
+   "id": "N3",
+   "voice": "",
+   "text": "He knocks. And he copies the voice of someone you love.",
+   "speed": "fast"
+  },
+  {
+   "id": "W1",
+   "voice": "",
+   "text": "Sweetie, it's Mom. Let me in.",
+   "speed": "fast"
+  },
+  {
+   "id": "N4",
+   "voice": "",
+   "text": "Tonight, Mia heard her little brother at the window.",
+   "speed": "fast"
+  },
+  {
+   "id": "T1",
+   "voice": "",
+   "text": "Mia! Let me in! I'm locked out!",
+   "speed": "fast"
+  },
+  {
+   "id": "N5",
+   "voice": "",
+   "text": "But Mia knew the trick. Theo was right there... asleep in his bed.",
+   "speed": "fast"
+  },
+  {
+   "id": "M1",
+   "voice": "",
+   "text": "Nice try.",
+   "speed": "fast"
+  },
+  {
+   "id": "N6",
+   "voice": "",
+   "text": "She shut the curtains. And the voice outside started crying.",
+   "speed": "fast"
+  },
+  {
+   "id": "T2",
+   "voice": "",
+   "text": "Mia, please! That's not me in the bed!",
+   "speed": "fast"
+  },
+  {
+   "id": "N7",
+   "voice": "",
+   "text": "Mia turned around.",
+   "speed": "fast"
+  },
+  {
+   "id": "N8",
+   "voice": "",
+   "text": "Theo was sitting up... smiling.",
+   "speed": "fast"
+  },
+  {
+   "id": "V1",
+   "voice": "",
+   "text": "Thanks for keeping him out.",
+   "speed": "fast"
+  }
+ ]
+}
