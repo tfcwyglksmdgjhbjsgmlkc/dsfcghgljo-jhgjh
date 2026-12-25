@@ -3,7 +3,7 @@ Writes the lines still to be made: the ids asked for, or every line without an M
 import json, os, re, sys
 src, mp3, redo, out = sys.argv[1:5]
 lines = json.load(open(src))["lines"]; ids = [l["id"] for l in lines]
-want = re.findall(r"L\d+", redo.upper())
+want = re.findall(r"M\d+", redo.upper())
 bad = [w for w in want if w not in ids]
 if bad: sys.exit("No such line: " + ", ".join(bad) + f". Lines run from {ids[0]} to {ids[-1]}.")
 if redo.strip().lower() == "all": want = ids

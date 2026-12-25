@@ -1,13 +1,13 @@
 name: b2 voices
 
-# Makes the b2 voice lines from b2/voices/lines.json with Fish Audio (free model s3-pro-free, secret
-# FISH_AUDIO_API_KEY), commits the MP3s to b2/voices/fish/, then measures when each word is spoken.
+# Makes the b2 voice lines from b2/voices2/lines.json with Fish Audio (free model s3-pro-free, secret
+# FISH_AUDIO_API_KEY), commits the MP3s to b2/voices2/fish/, then measures when each word is spoken.
 # A second run makes only missing lines, or the ones named in "redo". Runs only when you press "Run workflow".
 on:
   workflow_dispatch:
     inputs:
       redo:
-        description: Leave empty. To remake lines, name them (L03 L12) or write all.
+        description: Leave empty. To remake lines, name them (M03 M12) or write all.
         default: ''
       fish_voice:
         description: Fish Audio voice (link or model ID). The default is the "roblox rant" voice.
@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 env:
-  D: b2/voices/fish
+  D: b2/voices2/fish
 
 jobs:
   voices:
@@ -35,7 +35,7 @@ jobs:
           REDO: ${{ inputs.redo }}
         run: |
           mkdir -p "$D"
-          python3 b2/pick_lines.py b2/voices/lines.json "$D" "$REDO" /tmp/todo.json
+          python3 b2/pick_lines.py b2/voices2/lines.json "$D" "$REDO" /tmp/todo.json
           python3 tools/fish_voices.py /tmp/todo.json "$D"
       - name: Commit the MP3s
         run: |
@@ -48,7 +48,7 @@ jobs:
           for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && exit 0; sleep 5; done
           echo "could not push"; exit 1
           SH
-          bash /tmp/push.sh "b2: voice lines"
+          bash /tmp/push.sh "b2: new voice lines"
       - name: Check that every line was made
         run: |
           python3 - "$D" <<'PY'
@@ -62,5 +62,5 @@ jobs:
       - name: Measure when each word is spoken
         run: |
           bash v10/ci/pip.sh faster-whisper imageio-ffmpeg numpy
-          python3 b2/word_times.py b2/voices/lines.json "$D" "$D/words.json"
-          bash /tmp/push.sh "b2: word times"
+          python3 b2/word_times.py b2/voices2/lines.json "$D" "$D/words.json"
+          bash /tmp/push.sh "b2: new word times"
