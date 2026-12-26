@@ -1,0 +1,66 @@
+name: b4 voices
+
+# Makes the b4 voice lines from b4/voices/lines.json with Fish Audio (free model s3-pro-free, secret
+# FISH_AUDIO_API_KEY), commits the MP3s to b4/voices/fish/, then measures when each word is spoken.
+# A second run makes only missing lines, or the ones named in "redo". Runs only when you press "Run workflow".
+on:
+  workflow_dispatch:
+    inputs:
+      redo:
+        description: Leave empty. To remake lines, name them (N03 N12) or write all.
+        default: ''
+      fish_voice:
+        description: Fish Audio voice (link or model ID). The default is the "roblox rant" voice.
+        default: '5355e61fa47849b4bac5a3417837eb58'
+
+permissions:
+  contents: write
+
+env:
+  D: b4/voices/fish
+
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Make the voices
+        env:
+          FISH_AUDIO_API_KEY: ${{ secrets.FISH_AUDIO_API_KEY }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE: ${{ inputs.fish_voice }}
+          REDO: ${{ inputs.redo }}
+        run: |
+          mkdir -p "$D"
+          python3 b4/pick_lines.py b4/voices/lines.json "$D" "$REDO" /tmp/todo.json
+          python3 tools/fish_voices.py /tmp/todo.json "$D"
+      - name: Commit the MP3s
+        run: |
+          cat > /tmp/push.sh <<'SH'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git add -A "$D"
+          git diff --cached --quiet && exit 0
+          git commit -qm "$1"
+          for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && exit 0; sleep 5; done
+          echo "could not push"; exit 1
+          SH
+          bash /tmp/push.sh "b4: new voice lines"
+      - name: Check that every line was made
+        run: |
+          python3 - "$D" <<'PY'
+          import json, sys
+          s = json.load(open(sys.argv[1] + '/status.json'))
+          if not s['key_present']: sys.exit('The FISH_AUDIO_API_KEY secret is missing in this repo.')
+          bad = {k: v for k, v in s['results'].items() if v != 'ok'}
+          if bad: sys.exit('Fish Audio failed for: ' + json.dumps(bad) + '. Run the workflow again to make the missing lines.')
+          print(len(s['results']), 'voice lines made')
+          PY
+      - name: Measure when each word is spoken
+        run: |
+          bash v10/ci/pip.sh faster-whisper imageio-ffmpeg numpy
+          python3 b4/word_times.py b4/voices/lines.json "$D" "$D/words.json"
+          bash /tmp/push.sh "b4: new word times"
