@@ -11,7 +11,7 @@ on:
         default: ''
       fish_voice:
         description: Fish Audio voice (link or model ID). The default is the "roblox rant" voice.
-        default: '5355e61fa47849b5bac5a3417837eb58'
+        default: '5355e61fa47849b4bac5a3417837eb58'
 
 permissions:
   contents: write
