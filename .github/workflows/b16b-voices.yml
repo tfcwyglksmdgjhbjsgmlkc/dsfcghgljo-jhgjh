@@ -1,0 +1,70 @@
+name: b16b voices
+
+# Makes the voice lines of b16b from bN/voices/lines.json with Fish Audio (free model s3-pro-free, secret
+# FISH_AUDIO_API_KEY), commits the MP3s to bN/voices/fish/, then measures when each word is spoken.
+# A folder without lines.json is left alone. A second run makes only lines that are missing or whose text changed,
+# or the ones named in "redo". Runs only when you press "Run workflow".
+on:
+  workflow_dispatch:
+    inputs:
+      redo:
+        description: Leave empty. To remake lines, name b16b and the lines (b16b N03 N12) or write b16b all.
+        default: ''
+      fish_voice:
+        description: Fish Audio voice (link or model ID). The default is the "roblox rant" voice.
+        default: '5355e61fa47849b4bac5a3417837eb58'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: b16b-voices
+
+env:
+  ALL: b16b
+
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Make the voices
+        env:
+          FISH_AUDIO_API_KEY: ${{ secrets.FISH_AUDIO_API_KEY }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE: ${{ inputs.fish_voice }}
+          REDO: ${{ inputs.redo }}
+        run: |
+          cat > /tmp/push.sh <<'SH'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          for d in $ALL; do [ -d "$d/voices/fish" ] && git add -A "$d/voices/fish"; done
+          git diff --cached --quiet && exit 0
+          git commit -qm "$1"
+          for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && exit 0; sleep 5; done
+          echo "could not push"; exit 1
+          SH
+          for d in $ALL; do
+            [ -f "$d/voices/lines.json" ] || { echo "$d: no lines yet, left alone"; continue; }
+            python3 tools/many_voices.py pick "$d" "$REDO" /tmp/todo.json
+            if ! grep -q '"id"' /tmp/todo.json; then bash /tmp/push.sh "$d: voice lines tidied"; continue; fi
+            python3 tools/fish_voices.py /tmp/todo.json "$d/voices/fish"
+            python3 tools/many_voices.py mark "$d" /tmp/todo.json
+            bash /tmp/push.sh "$d: new voice lines"
+          done
+      - name: Measure when each word is spoken
+        run: |
+          bash v10/ci/pip.sh faster-whisper imageio-ffmpeg numpy
+          HAVE=""; for d in $ALL; do [ -f "$d/voices/lines.json" ] && HAVE="$HAVE $d"; done
+          for d in $HAVE; do
+            python3 tools/many_voices.py times $d
+            bash /tmp/push.sh "$d: new word times"
+          done
+      - name: Check that every line was made
+        run: |
+          HAVE=""; for d in $ALL; do [ -f "$d/voices/lines.json" ] && HAVE="$HAVE $d"; done
+          [ -n "$HAVE" ] || { echo "No lines.json in any folder yet."; exit 1; }
+          python3 tools/many_voices.py check $HAVE
