@@ -18,10 +18,10 @@ permissions:
   contents: write
 
 concurrency:
-  group: b16b-voices
+  group: b16c-voices
 
 env:
-  ALL: b16b b16c
+  ALL: b16c
 
 jobs:
   voices:
