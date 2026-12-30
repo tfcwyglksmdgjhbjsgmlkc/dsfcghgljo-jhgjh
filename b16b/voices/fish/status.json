@@ -1,19 +1,11 @@
 {
- "time": "2026-12-30T17:20:47Z",
+ "time": "2026-12-30T20:15:47Z",
  "key_present": true,
  "voice": "5355e61fa47849b4bac5a3417837eb58",
  "model": "s3-pro-free",
  "results": {
-  "N02": "ok",
-  "N03": "ok",
-  "N11": "ok",
-  "N18": "ok",
-  "N35": "ok",
-  "N37": "ok",
-  "N39": "ok",
-  "N43": "ok",
-  "N48": "ok",
-  "N49": "ok",
-  "N51": "ok"
+  "N24": "ok",
+  "N25": "ok",
+  "N26": "ok"
  }
 }
