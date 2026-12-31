@@ -26,7 +26,7 @@ env:
 jobs:
   voices:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,9 +51,28 @@ jobs:
             [ -f "$d/voices/lines.json" ] || { echo "$d: no lines yet, left alone"; continue; }
             python3 tools/many_voices.py pick "$d" "$REDO" /tmp/todo.json
             if ! grep -q '"id"' /tmp/todo.json; then bash /tmp/push.sh "$d: voice lines tidied"; continue; fi
-            python3 tools/fish_voices.py /tmp/todo.json "$d/voices/fish"
-            python3 tools/many_voices.py mark "$d" /tmp/todo.json
-            bash /tmp/push.sh "$d: new voice lines"
+            # eight lines at a time, two at once, saved after every eight, so a stopped run loses little
+            while grep -q '"id"' /tmp/todo.json; do
+              python3 - <<'PY'
+          import json
+          L = json.load(open("/tmp/todo.json"))["lines"][:8]
+          json.dump({"lines": L}, open("/tmp/now.json", "w"))
+          for i in (0, 1): json.dump({"lines": L[i::2]}, open(f"/tmp/half{i}.json", "w"))
+          PY
+              rm -rf /tmp/o0 /tmp/o1
+              python3 tools/fish_voices.py /tmp/half0.json /tmp/o0 & python3 tools/fish_voices.py /tmp/half1.json /tmp/o1 & wait
+              cp /tmp/o0/*.mp3 /tmp/o1/*.mp3 "$d/voices/fish/" 2>/dev/null || true
+              D="$d" python3 - <<'PY'
+          import json, os
+          a, b = (json.load(open(f"/tmp/o{i}/status.json")) for i in (0, 1)); p = os.environ["D"] + "/voices/fish/status.json"
+          old = json.load(open(p))["results"] if os.path.exists(p) else {}
+          a["results"] = {**old, **a["results"], **b["results"]}; json.dump(a, open(p, "w"), indent=1)
+          PY
+              python3 tools/many_voices.py mark "$d" /tmp/now.json
+              bash /tmp/push.sh "$d: new voice lines"
+              grep -qh '"error' /tmp/o0/status.json /tmp/o1/status.json && break
+              python3 tools/many_voices.py pick "$d" "" /tmp/todo.json
+            done
           done
       - name: Measure when each word is spoken
         run: |
@@ -68,3 +87,21 @@ jobs:
           HAVE=""; for d in $ALL; do [ -f "$d/voices/lines.json" ] && HAVE="$HAVE $d"; done
           [ -n "$HAVE" ] || { echo "No lines.json in any folder yet."; exit 1; }
           python3 tools/many_voices.py check $HAVE
+
+  times:
+    # word times of the folders whose lines are all there already, without waiting for the others
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          bash v10/ci/pip.sh faster-whisper imageio-ffmpeg numpy
+          for d in $ALL; do [ -d "$d/voices/fish" ] && python3 tools/many_voices.py times $d; done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git add -A */voices/fish/words.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "word times"
+          for i in 1 2 3; do git pull --rebase --autostash -q && git push -q && exit 0; sleep 5; done; exit 1
