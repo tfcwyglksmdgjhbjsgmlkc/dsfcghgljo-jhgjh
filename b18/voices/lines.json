@@ -18,19 +18,11 @@
   },
   {
    "id": "N05",
-   "text": "But Wey and Pep didn't believe him. Because a monster doesn't fix your arm, and then send you home."
-  },
-  {
-   "id": "N06",
-   "text": "And he had a wall of hats, one for everybody who got lost in there. And every hat had a fresh flower in it."
-  },
-  {
-   "id": "N07",
-   "text": "\"Who gives a hat a flower?\" said Wey. \"Somebody who's sorry,\" said Pep."
+   "text": "But Wey and Pep didn't believe him. Because that night, something walked on his roof. And the old man looked up, and said, \"Teddy?\""
   },
   {
    "id": "N08",
-   "text": "And there was a photo. Two young guys, in two red scarves, next to a little green door."
+   "text": "And on his wall, there was a photo. Two young guys, in two red scarves, next to a little green door."
   },
   {
    "id": "N09",
@@ -39,10 +31,6 @@
   {
    "id": "N10",
    "text": "So they ran to the library. No green door. Just one really big bookshelf."
-  },
-  {
-   "id": "N11",
-   "text": "\"Excuse me,\" said Wey. \"What's behind that?\" \"Shh,\" said the librarian."
   },
   {
    "id": "N12",
@@ -102,7 +90,7 @@
   },
   {
    "id": "N26",
-   "text": "\"Look,\" said Pep. \"It says he can hardly see. He finds people by the smell. Blood. Sweat. One drop is enough.\""
+   "text": "\"Look,\" said Pep. \"It says he can hardly see. He finds people by the smell of blood. One drop is enough.\""
   },
   {
    "id": "N27",
@@ -141,8 +129,8 @@
    "text": "He was Roy. He never left his little brother. He built a house out there, with a lamp on the roof, so if you got lost, you'd find him first."
   },
   {
-   "id": "N36",
-   "text": "And the hats were all the people who walked right past it."
+   "id": "N61",
+   "text": "And that lamp was for Teddy, too. So he could find his way home. In sixty years, Roy never saw him once."
   },
   {
    "id": "N37",
@@ -162,11 +150,11 @@
   },
   {
    "id": "N41",
-   "text": "They ran back outside. And you could see all the way to the hills. The corn was gone."
+   "text": "They ran back outside. The corn was gone. There was just one little patch left, around Roy's house."
   },
   {
    "id": "N42",
-   "text": "\"Put it back!\" yelled Pep. But the whole town was having a party. Everybody was dancing. And everybody was sweating."
+   "text": "\"Stop!\" yelled Pep. And the policeman looked up, and cut his finger. \"Ow.\" One drop."
   },
   {
    "id": "N43",
@@ -177,12 +165,36 @@
    "text": "And way out in the dark, something took a really big sniff."
   },
   {
-   "id": "N45",
-   "text": "The lamp on Roy's roof started to shake. And for the first time in sixty years, it went out."
+   "id": "N62",
+   "text": "And Teddy came running. And there was nothing left to hide behind."
   },
   {
-   "id": "N46",
-   "text": "\"He's all alone out there,\" said Pep."
+   "id": "N63",
+   "text": "And then an old man stepped out, right in front of him. It was Roy."
+  },
+  {
+   "id": "N64",
+   "text": "Sixty years. Roy got old. Teddy didn't. He still had the same face, and the same red scarf."
+  },
+  {
+   "id": "N65",
+   "text": "\"Run!\" everybody yelled. But Roy just held up his lamp, and said, \"There you are.\""
+  },
+  {
+   "id": "N66",
+   "text": "And Teddy stopped. He took one tiny sniff. And he put his big head down on his brother's shoulder."
+  },
+  {
+   "id": "N67",
+   "text": "\"Get it!\" yelled the policeman. And Teddy grabbed his brother, and ran back into that last little patch of corn."
+  },
+  {
+   "id": "N68",
+   "text": "\"Fine,\" said the policeman. \"Tomorrow at noon, we cut the rest.\""
+  },
+  {
+   "id": "N69",
+   "text": "At noon. In the sun."
   },
   {
    "id": "N47",
@@ -194,7 +206,7 @@
   },
   {
    "id": "N49",
-   "text": "The first time, they went in to find a monster. This time, they were going in to help his brother."
+   "text": "The first time, they went in to find a monster. This time, they were going in to save one."
   }
  ]
 }
